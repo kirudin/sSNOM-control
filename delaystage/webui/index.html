@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Delay Stage Control</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="ambient ambient-a"></div>
+    <div class="ambient ambient-b"></div>
+
+    <div class="app-shell">
+      <main class="content-grid">
+        <section class="glass card panel-version">
+          <div class="section-title row">
+            <h2>Version</h2>
+            <label class="theme-switch" for="themeToggle" title="Bright / Dark mode">
+              <span class="theme-switch-text">Bright</span>
+              <input id="themeToggle" type="checkbox" />
+              <span class="theme-switch-track"></span>
+              <span class="theme-switch-text">Dark</span>
+            </label>
+          </div>
+          <div class="version-grid">
+            <p><span>App version</span><strong>v1.2 delaylim</strong></p>
+            <p><span>Latest update</span><strong>2026.04.16</strong></p>
+            <p><span>Device</span><strong>Limmotion-kriss</strong></p>
+            <p><span>Developer</span><strong>Hwi Je Woo</strong></p>
+            <p class="full"><span>Email</span><strong>hjwoo.aron@gmail.com</strong></p>
+            <p><span>API RTT</span><strong id="versionApiLatency">-- ms</strong></p>
+            <p><span>Device poll</span><strong id="versionDeviceLatency">-- ms</strong></p>
+
+          </div>
+        </section>
+
+        <section class="glass card panel-connection">
+          <div class="section-title"><h2>Connection</h2></div>
+          <div class="connection-pill">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div>
+              <strong id="connectionStatusText">Disconnected</strong>
+              <p id="connectionDetailText">Device not connected</p>
+            </div>
+          </div>
+          <div class="button-row compact-actions">
+            <button id="connectButton" class="btn primary" type="button">Connect</button>
+            <button id="disconnectButton" class="btn secondary" type="button">Disconnect</button>
+          </div>
+        </section>
+
+        <section class="glass card panel-homing">
+          <button id="homingButton" class="btn primary wide homing-btn is-active" type="button">Homing</button>
+        </section>
+
+        <section class="glass card panel-timezero">
+          <div class="section-title"><h2>Time zero</h2></div>
+          <div class="conversion-form">
+            <label>
+              <span>Time zero (um)</span>
+              <input id="timeZeroInput" type="number" value="30000" />
+            </label>
+            <label>
+              <span>ps</span>
+              <input id="umPerPsInput" type="number" value="150" />
+            </label>
+            <label>
+              <span>Delay sign</span>
+              <select id="delaySignInput">
+                <option value="1">+1</option>
+                <option value="-1">-1</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <section class="glass card panel-units">
+          <div class="section-title row">
+            <h2>Units</h2>
+            <label class="unit-switch" for="monitorUnitToggle" title="Parameter monitor unit mode">
+              <span class="unit-switch-text">Abs</span>
+              <input id="monitorUnitToggle" type="checkbox" />
+              <span class="unit-switch-track"></span>
+              <span class="unit-switch-text">T0</span>
+            </label>
+          </div>
+          <div class="unit-row">
+            <div class="unit-card">
+              <span>Current (mm)</span>
+              <strong id="currentMmValue">33.757</strong>
+            </div>
+            <div class="unit-card">
+              <span>Delay T</span>
+              <strong id="currentPsValue">25.047</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="glass card panel-schematic">
+          <div class="section-title row">
+            <h2>Stage Schematic</h2>
+            <span class="chip subtle">Live preview</span>
+          </div>
+
+          <div class="stage-track">
+            <div class="stage-grid" aria-hidden="true"></div>
+            <div id="trackRangeFill" class="track-range-fill"></div>
+
+            <div id="markerA" class="track-marker">
+              <span class="track-badge">A</span>
+              <span id="markerACaption" class="track-caption">10,000</span>
+              <span class="track-line"></span>
+            </div>
+
+            <div id="markerB" class="track-marker">
+              <span class="track-badge">B</span>
+              <span id="markerBCaption" class="track-caption">90,000</span>
+              <span class="track-line"></span>
+            </div>
+
+            <div id="currentMarker" class="current-marker">
+              <span id="currentMarkerLabel" class="current-label">Current 33,757</span>
+              <span class="current-line"></span>
+            </div>
+            <div id="timeZeroMarker" class="time-zero-marker" aria-hidden="true">
+              <span class="time-zero-badge">T0</span>
+              <span class="time-zero-line"></span>
+            </div>
+            <div id="stageAxisTop" class="stage-axis stage-axis-top" aria-hidden="true"></div>
+            <div id="stageAxisBottom" class="stage-axis stage-axis-bottom" aria-hidden="true"></div>
+          </div>
+        </section>
+
+        <section class="glass card panel-params">
+          <div class="section-title row">
+            <h2>Motion control</h2>
+            <div class="motion-top-actions">
+              <label class="repeat-toggle">
+                <input id="repeatToggle" type="checkbox" />
+                <span>repeat A &lt;-&gt; B</span>
+              </label>
+              <button id="setDefaultButton" class="btn secondary small-btn" type="button">set default</button>
+            </div>
+          </div>
+
+          <div class="form-row form-row-six">
+            <label>
+              <span class="label-line">
+                <span>A target</span>
+                <em id="aTargetTimeHint" class="hint-text">0.00 ps</em>
+              </span>
+              <input id="targetAInput" type="number" step="1" min="500" max="97500" value="40000" />
+            </label>
+            <label>
+              <span class="label-line">
+                <span>B target</span>
+                <em id="bTargetTimeHint" class="hint-text">0.00 ps</em>
+              </span>
+              <input id="targetBInput" type="number" step="1" min="500" max="97500" value="60000" />
+            </label>
+            <label>
+              <span>Velocity</span>
+              <input id="velocityInput" type="number" step="1" value="10000" />
+            </label>
+            <label>
+              <span>Accel/Decel time (ms)</span>
+              <input id="accelInput" type="number" step="1" value="100" />
+            </label>
+            <label>
+              <span class="label-line">
+                <span>Step size</span>
+                <em id="stepSizeTimeHint" class="hint-text">0.00 ps</em>
+              </span>
+              <input id="stepSizeInput" type="number" step="1" value="150" />
+            </label>
+            <div class="motion-inline-action">
+              <button id="goToZeroButton" class="btn secondary" type="button">Go to T0</button>
+            </div>
+          </div>
+
+          <div class="button-row parameter-actions">
+            <button id="goToAButton" class="btn secondary" type="button">Go to A</button>
+            <button id="goToBButton" class="btn secondary" type="button">Go to B</button>
+            <button id="applyParametersButton" class="btn primary apply-btn" type="button">apply</button>
+            <button id="stopButton" class="btn danger" type="button">stop</button>
+            <button id="stepBackButton" class="btn secondary" type="button">&lt;- Step</button>
+            <button id="stepForwardButton" class="btn secondary" type="button">Step -&gt;</button>
+          </div>
+        </section>
+
+        <section class="glass card panel-monitor">
+          <div class="section-title">
+            <h2>Parameter Monitor</h2>
+          </div>
+          <div class="monitor-panel">
+            <div class="monitor-block">
+              <div class="section-subtitle">Parameters</div>
+              <div class="monitor-grid">
+                <div class="monitor-tile">
+                  <span id="currentPositionLabel">Current position</span>
+                  <strong id="currentPositionValue">33757</strong>
+                </div>
+                <div class="monitor-tile">
+                  <span id="monitorVelocityLabel">Velocity</span>
+                  <strong id="monitorVelocityValue">30000</strong>
+                </div>
+                <div class="monitor-tile">
+                  <span id="monitorExpectedTimeLabel">Expected / Real-time</span>
+                  <div class="monitor-time-stack">
+                    <div class="monitor-time-row">
+                      <span>Expected</span>
+                      <strong id="monitorExpectedTimeValue">13 s</strong>
+                    </div>
+                    <div class="monitor-time-row">
+                      <span>Real-time</span>
+                      <strong id="monitorRealTimeValue">0.000 s</strong>
+                    </div>
+                  </div>
+                </div>
+                <div class="monitor-tile">
+                  <span id="monitorTargetsLabel">A/B</span>
+                  <strong id="monitorTargetsValue">10000/90000</strong>
+                </div>
+                <div class="monitor-tile">
+                  <span id="monitorAccelLabel">Acc time (ms)</span>
+                  <strong id="monitorAccelValue">250</strong>
+                </div>
+                <div class="monitor-tile">
+                  <span>Homing</span>
+                  <strong id="monitorHomingValue">100 (Done)</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="status-panel">
+              <div class="section-subtitle">Status Bits</div>
+              <div class="status-led-grid">
+                <div class="status-led-item">
+                  <span class="status-text">Servo</span>
+                  <span id="servoLed" class="led green"></span>
+                </div>
+                <div class="status-led-item">
+                  <span class="status-text">Stop</span>
+                  <span id="stopLed" class="led gray"></span>
+                </div>
+                <div class="status-led-item">
+                  <span class="status-text">Moving</span>
+                  <span id="movingLed" class="led gray"></span>
+                </div>
+                <div class="status-led-item">
+                  <span class="status-text">+Limit</span>
+                  <span id="plusLimitLed" class="led gray"></span>
+                </div>
+                <div class="status-led-item">
+                  <span class="status-text">-Limit</span>
+                  <span id="minusLimitLed" class="led gray"></span>
+                </div>
+                <div class="status-led-item">
+                  <span class="status-text">Alarm</span>
+                  <span id="alarmLed" class="led gray"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="glass card panel-graph">
+          <div class="section-title"><h2>Time-speed graph</h2></div>
+          <div class="graph-panel">
+            <div id="graphMetaLabel" class="graph-meta">trapezoidal | tacc 0.250 s | cruise 7.750 s</div>
+            <div class="graph-box">
+              <svg id="graphSvg" class="graph-svg" viewBox="0 0 280 350" preserveAspectRatio="xMidYMin meet" aria-label="Time speed graph">
+                <rect x="24" y="16" width="236" height="300" class="graph-bg"></rect>
+                <g id="graphGrid" class="graph-grid-lines"></g>
+                <g id="graphAxes" class="graph-axis-lines"></g>
+                <g id="graphYLabels" class="graph-axis-text"></g>
+                <g id="graphXLabels" class="graph-axis-text"></g>
+                <g id="graphProfile">
+                  <path id="graphArea" class="graph-area" d=""></path>
+                  <path id="graphStroke" class="graph-stroke" d=""></path>
+                </g>
+              </svg>
+            </div>
+          </div>
+        </section>
+
+        <section class="glass card panel-message">
+          <div class="section-title row">
+            <h2>Messages</h2>
+            <button id="clearMessagesButton" class="btn secondary small-btn" type="button">clear</button>
+          </div>
+          <div id="messageList" class="message-list">
+            <p class="message-empty">No active alarms.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="./script.js"></script>
+  </body>
+</html>

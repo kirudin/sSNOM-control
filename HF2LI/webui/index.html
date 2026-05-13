@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HF2LI Companion</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <main class="layout">
+      <aside class="panel left-panel">
+        <section class="card app-info-card">
+          <div class="card-title">HF2LI Companion</div>
+          <div class="app-info-grid">
+            <div>
+              <div class="mini-label">Developer</div>
+              <div class="mini-value">HJWoo</div>
+            </div>
+            <div>
+              <div class="mini-label">Version</div>
+              <div class="mini-value">v0.3</div>
+            </div>
+            <div class="wide">
+              <div class="mini-label">Mail</div>
+              <div class="mini-value">hjwoo.aron@gmail.com</div>
+            </div>
+            <div class="wide">
+              <div class="mini-label">Latest update</div>
+              <div class="mini-value">2026.05.13</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-title">Connection</div>
+          <div class="card-body">
+            <div class="status-row">
+              <span class="dot" id="bridgeDot"></span>
+              <div>
+                <div class="status-main" id="bridgeStatus">LabOne bridge idle</div>
+                <div class="status-sub" id="bridgeSub">Read-only companion mode</div>
+              </div>
+            </div>
+            <div class="mini-grid connection-grid">
+              <div>
+                <div class="mini-label">Device</div>
+                <input id="laboneDevice" class="mini-input" type="text" value="DEV388" spellcheck="false" />
+              </div>
+              <div>
+                <div class="mini-label">Mode</div>
+                <div class="mini-value" id="bridgeModeValue">Monitor</div>
+              </div>
+              <div>
+                <div class="mini-label">Theme</div>
+                <button id="themeToggle" class="theme-toggle" type="button" aria-pressed="false">
+                  <span class="theme-toggle-track">
+                    <span class="theme-toggle-thumb"></span>
+                  </span>
+                  <span class="theme-toggle-label">Dark</span>
+                </button>
+              </div>
+            </div>
+            <div class="connection-actions">
+              <button id="bridgeConnect" class="ghost-btn" type="button">Connect</button>
+              <button id="bridgeDisconnect" class="ghost-btn" type="button">Disconnect</button>
+            </div>
+            <div class="stream-grid">
+              <label>
+                <div class="mini-label">Poll</div>
+                <select id="streamPollMs" class="mini-select">
+                  <option value="30">30 ms</option>
+                  <option value="50">50 ms</option>
+                  <option value="80" selected>80 ms</option>
+                  <option value="100">100 ms</option>
+                  <option value="150">150 ms</option>
+                  <option value="200">200 ms</option>
+                </select>
+              </label>
+              <label>
+                <div class="mini-label">Transfer</div>
+                <select id="streamTransferMs" class="mini-select">
+                  <option value="5">Very low</option>
+                  <option value="10">Low</option>
+                  <option value="20" selected>Normal</option>
+                  <option value="40">High</option>
+                  <option value="80">Very high</option>
+                </select>
+              </label>
+              <label>
+                <div class="mini-label">History</div>
+                <select id="streamHistorySec" class="mini-select">
+                  <option value="10">10 s</option>
+                  <option value="30">30 s</option>
+                  <option value="60" selected>60 s</option>
+                  <option value="120">120 s</option>
+                  <option value="180">180 s</option>
+                  <option value="300">300 s</option>
+                </select>
+              </label>
+            </div>
+            <div class="stream-auto-row">
+              <label class="switch stream-auto-switch" title="Auto sync poll/transfer from LabOne demod rate">
+                <input id="streamAutoSync" type="checkbox" checked />
+                <span class="switch-track"></span>
+              </label>
+              <div class="stream-auto-text">
+                <div class="mini-label">Auto sync</div>
+                <div class="stream-auto-rate" id="streamAutoRate">LabOne rate -- Sa/s</div>
+              </div>
+            </div>
+            <div class="connection-footnote" id="bridgeLatency">Bridge RTT --</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-title">Reconstruction Formula</div>
+          <div class="card-body stack">
+            <div class="formula-slot-header">
+              <div class="formula-helper">6 slots, each one independent</div>
+              <div class="formula-slot-note">Use a-h as channel variables, and choose Amp/Phase per slot</div>
+            </div>
+            <div id="formulaGrid" class="formula-grid"></div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="panel center-panel">
+        <section class="chart-card">
+          <div class="card-title-row">
+            <div>
+              <div class="card-title">Reconstructed Trace</div>
+              <div class="card-subtitle">Computed result from the selected LabOne channels</div>
+            </div>
+            <div class="trace-header-controls">
+              <label class="inline-control">
+                <span>X-axis span</span>
+                <select id="windowSeconds">
+                  <option value="0.2">0.2 s</option>
+                  <option value="0.5">0.5 s</option>
+                  <option value="1" selected>1 s</option>
+                  <option value="2">2 s</option>
+                  <option value="4">4 s</option>
+                  <option value="6">6 s</option>
+                  <option value="8">8 s</option>
+                  <option value="10">10 s</option>
+                  <option value="12">12 s</option>
+                  <option value="16">16 s</option>
+                  <option value="20">20 s</option>
+                  <option value="30">30 s</option>
+                </select>
+              </label>
+              <div class="axis-mode-group" role="group" aria-label="Active reconstructed axis">
+                <span class="axis-mode-label">Axis</span>
+                <button id="reconAxisAmp" class="axis-mode-btn active" type="button" title="Amplitude axis">A</button>
+                <button id="reconAxisPhase" class="axis-mode-btn" type="button" title="Phase axis">P</button>
+              </div>
+              <div class="trace-action-buttons">
+                <button id="togglePause" class="ghost-btn small-btn" type="button">Pause</button>
+                <button id="resetTrace" class="ghost-btn small-btn" type="button">Reset</button>
+                <button id="toggleFtRecon" class="ghost-btn small-btn" type="button">FT Off</button>
+                <button id="exportCsv" class="ghost-btn small-btn" type="button">Export CSV</button>
+              </div>
+              <div class="badge" id="resultBadge">ok</div>
+            </div>
+          </div>
+          <div id="reconLegend" class="legend legend-wrap"></div>
+          <canvas id="reconstructionCanvas" class="plot-canvas" aria-label="Reconstructed trace chart"></canvas>
+        </section>
+
+        <section class="chart-card">
+          <div class="card-title-row">
+            <div>
+              <div class="card-title">LabOne Channels</div>
+              <div class="card-subtitle">Raw inputs used by the reconstruction formula</div>
+            </div>
+            <div class="trace-header-controls">
+              <div class="axis-mode-group" role="group" aria-label="Active raw axis">
+                <span class="axis-mode-label">Axis</span>
+                <button id="rawAxisAmp" class="axis-mode-btn active" type="button" title="Amplitude axis">A</button>
+                <button id="rawAxisPhase" class="axis-mode-btn" type="button" title="Phase axis">P</button>
+              </div>
+              <button id="toggleFtRaw" class="ghost-btn small-btn" type="button">FT Off</button>
+            </div>
+          </div>
+          <div id="rawLegend" class="legend legend-wrap"></div>
+          <canvas id="rawCanvas" class="plot-canvas" aria-label="LabOne channel chart"></canvas>
+        </section>
+
+        <section class="axis-strip">
+          <canvas id="axisCanvas" class="axis-canvas" aria-label="Shared x axis"></canvas>
+        </section>
+      </section>
+
+      <aside class="panel right-panel">
+        <section class="card">
+          <div class="card-title">Render Controls</div>
+          <div class="card-body stack render-controls">
+            <div class="render-row">
+              <div class="mini-label">Global line width</div>
+              <div class="render-value" id="globalLineWidthValue">2.5 px</div>
+            </div>
+            <input id="globalLineWidth" type="range" min="1" max="5" step="0.1" value="2.5" />
+            <div class="render-row">
+              <div class="mini-label">Global alpha</div>
+              <div class="render-value" id="globalAlphaValue">95%</div>
+            </div>
+            <input id="globalAlpha" type="range" min="0.1" max="1" step="0.05" value="0.95" />
+            <div class="render-row">
+              <div class="mini-label">Graph frame</div>
+              <div class="render-value" id="frameRateValue">45 fps</div>
+            </div>
+            <input id="frameRate" type="range" min="15" max="60" step="5" value="45" />
+            <button id="renderReset" class="ghost-btn small-btn" type="button">Reset style</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-title">Channel Map</div>
+          <div class="card-body stack">
+            <div id="channelMapGrid" class="channel-map-grid"></div>
+          </div>
+        </section>
+
+        <div id="logBox" class="log-box hidden-log" aria-hidden="true"></div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="formulaModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="formulaModalTitle">
+      <div class="modal-header">
+        <div>
+          <div id="formulaModalTitle" class="card-title">Formula Editor</div>
+          <div id="formulaModalSub" class="card-subtitle">R1</div>
+        </div>
+        <button id="formulaModalClose" class="icon-btn" type="button" aria-label="Close formula editor">x</button>
+      </div>
+      <textarea id="formulaModalInput" spellcheck="false"></textarea>
+      <div class="preset-row modal-presets">
+        <button class="ghost-btn" data-modal-expression="a + b + c + d">a+b+c+d</button>
+        <button class="ghost-btn" data-modal-expression="a - b">a-b</button>
+        <button class="ghost-btn" data-modal-expression="a / (b + 1e-9)">a/b</button>
+        <button class="ghost-btn" data-modal-expression="sqrt(a*a + b*b)">sqrt</button>
+        <button class="ghost-btn" data-modal-expression="atan2(a, b)">atan2(a,b)</button>
+      </div>
+      <div class="hint">
+        Allowed: + - * / ^, parentheses, a-h variables, and functions such as sqrt, abs, sin, cos, log, exp, atan2 (deg), atan2r (rad).
+      </div>
+      <div class="modal-actions">
+        <button id="formulaModalCancel" class="ghost-btn small-btn" type="button">Cancel</button>
+        <button id="formulaModalApply" class="primary-btn small-btn" type="button">Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="colorPickerModal" class="modal-backdrop compact-modal" aria-hidden="true">
+    <div class="modal-card color-modal-card" role="dialog" aria-modal="true" aria-labelledby="colorPickerTitle">
+      <div class="modal-header">
+        <div>
+          <div id="colorPickerTitle" class="card-title">Trace Color</div>
+          <div id="colorPickerSub" class="card-subtitle">Select preset or custom color</div>
+        </div>
+        <button id="colorPickerClose" class="icon-btn" type="button" aria-label="Close color picker">x</button>
+      </div>
+      <div id="colorPresetGrid" class="color-preset-grid"></div>
+      <label class="custom-color-row">
+        <span>Custom</span>
+        <input id="colorPickerInput" type="color" value="#3f72d4" />
+      </label>
+      <div class="modal-actions">
+        <button id="colorPickerCancel" class="ghost-btn small-btn" type="button">Cancel</button>
+        <button id="colorPickerApply" class="primary-btn small-btn" type="button">Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
