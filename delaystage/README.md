@@ -17,8 +17,8 @@ Delay Stage Control is a web-based UI plus Python RS232 API for a Limotion delay
 
 ## Current Version
 
-- App version: `v1.2 delaylim`
-- Latest update: `2026.04.16`
+- App version: `v2.0 delaylim`
+- Latest update: `2026.06.04`
 
 ## Main Features
 
@@ -30,7 +30,8 @@ Delay Stage Control is a web-based UI plus Python RS232 API for a Limotion delay
 - Parameter monitor
 - Time zero and unit conversion
 - Stage schematic
-- Time-speed graph
+- Time-zero preset storage by pump/probe wavelength
+- Stage schematic right-click move-to-position menu
 - Messages, alarms, and limit LEDs
 - Bright / Dark theme toggle
 
@@ -44,4 +45,3 @@ Delay Stage Control is a web-based UI plus Python RS232 API for a Limotion delay
 ## Manual
 
 See [docs/USER_MANUAL.md](docs/USER_MANUAL.md).
-

@@ -23,8 +23,8 @@
             </label>
           </div>
           <div class="version-grid">
-            <p><span>App version</span><strong>v1.2 delaylim</strong></p>
-            <p><span>Latest update</span><strong>2026.04.16</strong></p>
+            <p><span>App version</span><strong>v2.0 delaylim</strong></p>
+            <p><span>Latest update</span><strong>2026.06.04</strong></p>
             <p><span>Device</span><strong>Limmotion-kriss</strong></p>
             <p><span>Developer</span><strong>Hwi Je Woo</strong></p>
             <p class="full"><span>Email</span><strong>hjwoo.aron@gmail.com</strong></p>
@@ -128,6 +128,12 @@
             </div>
             <div id="stageAxisTop" class="stage-axis stage-axis-top" aria-hidden="true"></div>
             <div id="stageAxisBottom" class="stage-axis stage-axis-bottom" aria-hidden="true"></div>
+          </div>
+          <div id="stageContextMenu" class="stage-context-menu" hidden>
+            <strong>Move selected point</strong>
+            <span id="contextPositionText">Position --</span>
+            <span id="contextDelayText">Delay --</span>
+            <button id="contextMoveButton" class="btn primary small-btn" type="button">Move here</button>
           </div>
         </section>
 
@@ -264,22 +270,29 @@
           </div>
         </section>
 
-        <section class="glass card panel-graph">
-          <div class="section-title"><h2>Time-speed graph</h2></div>
-          <div class="graph-panel">
-            <div id="graphMetaLabel" class="graph-meta">trapezoidal | tacc 0.250 s | cruise 7.750 s</div>
-            <div class="graph-box">
-              <svg id="graphSvg" class="graph-svg" viewBox="0 0 280 350" preserveAspectRatio="xMidYMin meet" aria-label="Time speed graph">
-                <rect x="24" y="16" width="236" height="300" class="graph-bg"></rect>
-                <g id="graphGrid" class="graph-grid-lines"></g>
-                <g id="graphAxes" class="graph-axis-lines"></g>
-                <g id="graphYLabels" class="graph-axis-text"></g>
-                <g id="graphXLabels" class="graph-axis-text"></g>
-                <g id="graphProfile">
-                  <path id="graphArea" class="graph-area" d=""></path>
-                  <path id="graphStroke" class="graph-stroke" d=""></path>
-                </g>
-              </svg>
+        <section class="glass card panel-presets">
+          <div class="section-title"><h2>Time-zero presets</h2></div>
+          <div class="preset-panel">
+            <div class="preset-form">
+              <label>
+                <span>Pump (nm)</span>
+                <input id="pumpWavelengthInput" type="number" step="0.1" placeholder="Pump" />
+              </label>
+              <label>
+                <span>Probe (nm)</span>
+                <input id="probeWavelengthInput" type="number" step="0.1" placeholder="Probe" />
+              </label>
+              <label>
+                <span>T0 point (um)</span>
+                <input id="presetTimeZeroInput" type="number" step="1" min="0" max="100000" placeholder="Time zero" />
+              </label>
+            </div>
+            <div class="preset-actions">
+              <button id="useCurrentTimeZeroButton" class="btn secondary" type="button">use current T0</button>
+              <button id="saveTimeZeroPresetButton" class="btn primary" type="button">save preset</button>
+            </div>
+            <div id="timeZeroPresetList" class="preset-list">
+              <p class="preset-empty">No saved presets.</p>
             </div>
           </div>
         </section>
@@ -294,8 +307,124 @@
           </div>
         </section>
       </main>
+
+      <section class="glass card spectrum-addon" id="spectrumAddon">
+        <div class="section-title row">
+          <div>
+            <h2>Time-resolved Spectrum</h2>
+            <p class="spectrum-subtitle">Delay-stage based add-on module for VistaScan spectrum acquisition</p>
+          </div>
+          <div class="spectrum-tabs">
+            <button class="spectrum-tab active" type="button">Spectrum</button>
+            <button class="spectrum-tab" type="button" disabled>Hyperspectral later</button>
+          </div>
+        </div>
+
+        <div class="spectrum-layout">
+          <aside class="spectrum-side">
+            <div class="spectrum-card">
+              <div class="section-title"><h3>MVI add-on</h3></div>
+              <div class="spectrum-connection-pill">
+                <span id="spectrumConnectionDot" class="status-dot"></span>
+                <div>
+                  <strong id="spectrumConnectionText">Disconnected</strong>
+                  <p id="spectrumConnectionDetail">VistaScan bridge not attached</p>
+                </div>
+              </div>
+              <div class="button-row compact-actions">
+                <button id="spectrumConnectButton" class="btn primary" type="button">Connect</button>
+                <button id="spectrumReleaseButton" class="btn secondary" type="button">Release</button>
+              </div>
+            </div>
+
+            <div class="spectrum-card">
+              <div class="section-title"><h3>Readout</h3></div>
+              <label class="spectrum-field">
+                <span>VistaScan channels</span>
+                <textarea id="spectrumChannelInput" rows="4">Topography&#10;Amplitude FWD&#10;Phase FWD</textarea>
+              </label>
+              <div class="button-row compact-actions">
+                <button id="spectrumValidateButton" class="btn secondary" type="button">Validate</button>
+              </div>
+              <div id="spectrumValidationList" class="spectrum-channel-status-list">
+                <p class="preset-empty">Channels not validated.</p>
+              </div>
+              <label class="spectrum-field">
+                <span>Curve points</span>
+                <input id="spectrumPointsInput" type="number" step="1" min="10" max="2000" value="240" />
+              </label>
+              <div class="spectrum-timing-card">
+                <span>Expected / point</span>
+                <strong id="spectrumDwellValue">-- ms/pt</strong>
+              </div>
+              <p class="spectrum-note">One channel per line. Saved as one MVI-linked spectrum txt with Valid columns.</p>
+            </div>
+          </aside>
+
+          <section class="spectrum-main">
+            <div class="spectrum-toolbar">
+              <div>
+                <strong id="spectrumRunTitle">Ready</strong>
+                <span id="spectrumRunMeta">Uses current A/B, velocity, accel, and time zero settings</span>
+              </div>
+              <div class="spectrum-actions">
+                <label class="repeat-toggle">
+                  <input id="spectrumNormalizeToggle" type="checkbox" />
+                  <span>0-1 norm</span>
+                </label>
+                <label class="repeat-toggle">
+                  <input id="spectrumOffsetToggle" type="checkbox" />
+                  <span>offset</span>
+                </label>
+                <label class="spectrum-slider-control">
+                  <span>offset <b id="spectrumOffsetValue">18%</b></span>
+                  <input id="spectrumOffsetRange" type="range" min="0" max="100" step="1" value="18" />
+                </label>
+                <label class="spectrum-slider-control">
+                  <span>alpha <b id="spectrumAlphaValue">100%</b></span>
+                  <input id="spectrumAlphaRange" type="range" min="25" max="100" step="5" value="100" />
+                </label>
+                <label class="spectrum-slider-control">
+                  <span>line <b id="spectrumLineWidthValue">2.3</b></span>
+                  <input id="spectrumLineWidthRange" type="range" min="0.8" max="5" step="0.1" value="2.3" />
+                </label>
+                <label class="spectrum-slider-control">
+                  <span>SG win <b id="spectrumSavgolWindowValue">5</b></span>
+                  <input id="spectrumSavgolWindowRange" type="range" min="3" max="31" step="2" value="5" />
+                </label>
+                <label class="spectrum-slider-control">
+                  <span>SG ord <b id="spectrumSavgolOrderValue">2</b></span>
+                  <input id="spectrumSavgolOrderRange" type="range" min="0" max="6" step="1" value="2" />
+                </label>
+                <button id="spectrumAcquireButton" class="btn primary" type="button">Acquire</button>
+                <button id="spectrumStopButton" class="btn danger" type="button">Stop</button>
+                <button id="spectrumExportButton" class="btn secondary" type="button">Export CSV</button>
+              </div>
+            </div>
+
+            <div class="spectrum-plot-shell">
+              <svg id="spectrumSvg" class="spectrum-svg" viewBox="0 0 980 360" preserveAspectRatio="none" aria-label="Time-resolved curve">
+                <rect x="56" y="28" width="900" height="292" class="spectrum-plot-bg"></rect>
+                <g id="spectrumGrid" class="spectrum-grid"></g>
+                <g id="spectrumAxes" class="spectrum-axes"></g>
+                <g id="spectrumAxisLabels" class="spectrum-axis-labels"></g>
+                <g id="spectrumPaths"></g>
+                <g id="spectrumCrosshair" class="spectrum-crosshair" hidden></g>
+              </svg>
+            </div>
+          </section>
+
+          <aside class="spectrum-compare">
+            <div class="section-title"><h3>Curve compare</h3></div>
+            <div id="spectrumCurveList" class="spectrum-curve-list">
+              <p class="preset-empty">No curves yet.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
     </div>
 
     <script src="./script.js"></script>
+    <script src="./spectrum_addon.js"></script>
   </body>
 </html>

@@ -8,14 +8,17 @@ samples over localhost HTTP so the browser UI can stay read-only.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import re
 import threading
 import time
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 try:
     from zhinst.toolkit import Session  # type: ignore
@@ -64,6 +67,7 @@ POLL_RECORDING_TIME_DEFAULT_S = 0.020
 POLL_TIMEOUT_MIN_S = 0.020
 POLL_TIMEOUT_MAX_S = 1.000
 POLL_TIMEOUT_DEFAULT_S = 0.150
+STREAM_BUFFER_MAX_SAMPLES = 50000
 
 
 def _nan() -> float:
@@ -216,6 +220,12 @@ class LabOneBridge:
         self._poll_timeout_s = POLL_TIMEOUT_DEFAULT_S
         self._last_source_values = [_nan()] * 8
         self._subscribed_demods: set[int] = set()
+        self._poll_stop_event = threading.Event()
+        self._poll_thread: threading.Thread | None = None
+        self._poll_sequence = 0
+        self._sample_sequence = 0
+        self._latest_payload: dict[str, Any] | None = None
+        self._stream_buffer: deque[dict[str, Any]] = deque(maxlen=STREAM_BUFFER_MAX_SAMPLES)
 
     @property
     def connected(self) -> bool:
@@ -253,6 +263,9 @@ class LabOneBridge:
                 "last_error": self._last_error,
                 "last_latency_ms": self._last_latency_ms,
                 "import_error": ZHINST_IMPORT_ERROR,
+                "background_polling": bool(self._poll_thread and self._poll_thread.is_alive()),
+                "poll_sequence": self._poll_sequence,
+                "buffer_samples": len(self._stream_buffer),
             }
 
     def _read_demod_rates_sps(self) -> list[float | None]:
@@ -413,6 +426,124 @@ class LabOneBridge:
             except Exception as exc:
                 self._last_error = str(exc)
 
+    def _reset_stream_locked(
+        self,
+        reset_sequence: bool = True,
+        reset_time_origin: bool = True,
+    ) -> None:
+        if reset_time_origin:
+            self._device_tick_origin = None
+        self._last_source_values = [_nan()] * 8
+        self._poll_sequence = 0
+        if reset_sequence:
+            self._sample_sequence = 0
+        self._latest_payload = None
+        self._stream_buffer.clear()
+
+    def _start_poll_thread_locked(self) -> None:
+        if self._poll_thread and self._poll_thread.is_alive():
+            return
+        self._poll_stop_event = threading.Event()
+        self._poll_thread = threading.Thread(
+            target=self._poll_loop,
+            name="HF2LI-LabOne-poller",
+            daemon=True,
+        )
+        self._poll_thread.start()
+
+    def _poll_loop(self) -> None:
+        while not self._poll_stop_event.is_set():
+            try:
+                with self._lock:
+                    if not self._connected or self._session is None or self._device is None:
+                        break
+                    payload = self._poll_labone_locked()
+                    self._publish_payload_locked(payload)
+            except Exception as exc:
+                with self._lock:
+                    self._last_error = str(exc)
+                time.sleep(0.05)
+            else:
+                time.sleep(0.001)
+
+    def _publish_payload_locked(self, payload: dict[str, Any]) -> None:
+        self._poll_sequence += 1
+        payload["poll_sequence"] = self._poll_sequence
+
+        raw_batch = payload.get("raw_batch") or []
+        time_batch = payload.get("stream_time_s_batch") or []
+        tick_batch = payload.get("device_tick_batch") or []
+        sample_sequence_batch: list[int] = []
+
+        for index, raw in enumerate(raw_batch):
+            self._sample_sequence += 1
+            seq = self._sample_sequence
+            sample_sequence_batch.append(seq)
+            self._stream_buffer.append(
+                {
+                    "seq": seq,
+                    "raw": raw,
+                    "t": time_batch[index] if index < len(time_batch) else None,
+                    "tick": tick_batch[index] if index < len(tick_batch) else None,
+                }
+            )
+
+        payload["sample_sequence"] = self._sample_sequence
+        payload["sample_sequence_batch"] = sample_sequence_batch
+        payload["buffer_samples"] = len(self._stream_buffer)
+        self._latest_payload = copy.deepcopy(payload)
+
+    def _snapshot_locked(self, since_sample: int | None = None) -> dict[str, Any]:
+        if not self._connected:
+            raise RuntimeError("Not connected")
+
+        if self._latest_payload is None:
+            return {
+                "ok": True,
+                "connected": True,
+                "device_id": self._device_id,
+                "available_demods": self._available_demods,
+                "sources": self._sources,
+                "phase_unit": PHASE_UNIT,
+                "raw": [_nan()] * 8,
+                "raw_batch": [],
+                "latency_ms": self._last_latency_ms,
+                "timestamp": time.time(),
+                "stream_time_s_batch": [],
+                "samples_in_batch": 0,
+                "sample_sequence": self._sample_sequence,
+                "sample_sequence_batch": [],
+                "poll_sequence": self._poll_sequence,
+                "buffer_samples": len(self._stream_buffer),
+                "last_error": self._last_error,
+            }
+
+        payload = copy.deepcopy(self._latest_payload)
+        if since_sample is not None:
+            rows = [row for row in self._stream_buffer if int(row["seq"]) > since_sample]
+            payload["raw_batch"] = [row["raw"] for row in rows]
+            payload["stream_time_s_batch"] = [row["t"] for row in rows]
+            payload["device_tick_batch"] = [row["tick"] for row in rows]
+            payload["sample_sequence_batch"] = [row["seq"] for row in rows]
+            payload["samples_in_batch"] = len(rows)
+            if rows:
+                payload["raw"] = rows[-1]["raw"]
+                payload["stream_time_s"] = rows[-1]["t"]
+                payload["device_tick"] = rows[-1]["tick"]
+            else:
+                payload["raw_batch"] = []
+                payload["stream_time_s_batch"] = []
+                payload["device_tick_batch"] = []
+                payload["sample_sequence_batch"] = []
+                payload["samples_in_batch"] = 0
+
+        payload["sample_sequence"] = self._sample_sequence
+        payload["poll_sequence"] = self._poll_sequence
+        payload["buffer_samples"] = len(self._stream_buffer)
+        payload["background_polling"] = bool(self._poll_thread and self._poll_thread.is_alive())
+        payload["last_error"] = self._last_error
+        return payload
+
     def connect(self, device_id: str) -> dict[str, Any]:
         if Session is None:
             raise RuntimeError(ZHINST_IMPORT_ERROR or "zhinst.toolkit is not available")
@@ -437,10 +568,11 @@ class LabOneBridge:
                 self._clockbase_hz = None
 
             self._available_demods = min(len(self._device.demods), 8)
-            self._last_source_values = [_nan()] * 8
+            self._reset_stream_locked(reset_sequence=True, reset_time_origin=True)
             self._connected = True
             self._subscribed_demods = set()
             self._sync_subscriptions_locked()
+            self._start_poll_thread_locked()
             self._last_error = None
             self._last_latency_ms = None
             return self.status()
@@ -478,7 +610,7 @@ class LabOneBridge:
                 )
 
             self._sources = normalized
-            self._last_source_values = [_nan()] * 8
+            self._reset_stream_locked(reset_sequence=False, reset_time_origin=False)
             self._sync_subscriptions_locked()
             return self.status()
 
@@ -515,7 +647,11 @@ class LabOneBridge:
             return self.status()
 
     def disconnect(self) -> None:
+        thread_to_join: threading.Thread | None = None
         with self._lock:
+            self._poll_stop_event.set()
+            if self._poll_thread and self._poll_thread.is_alive():
+                thread_to_join = self._poll_thread
             if self._device is not None:
                 try:
                     for demod_index in sorted(self._subscribed_demods):
@@ -530,11 +666,13 @@ class LabOneBridge:
             self._available_demods = 0
             self._connected = False
             self._clockbase_hz = None
-            self._device_tick_origin = None
-            self._last_source_values = [_nan()] * 8
             self._subscribed_demods = set()
+            self._reset_stream_locked(reset_sequence=True, reset_time_origin=True)
 
-    def poll(self) -> dict[str, Any]:
+        if thread_to_join and thread_to_join is not threading.current_thread():
+            thread_to_join.join(timeout=1.0)
+
+    def _poll_labone_locked(self) -> dict[str, Any]:
         with self._lock:
             if not self._connected or self._session is None or self._device is None:
                 raise RuntimeError("Not connected")
@@ -676,6 +814,40 @@ class LabOneBridge:
                 "last_error": None,
             }
 
+    def poll(self, since_sample: int | None = None) -> dict[str, Any]:
+        with self._lock:
+            return self._snapshot_locked(since_sample)
+
+    def samples_between(self, t0: float, t1: float) -> dict[str, Any]:
+        with self._lock:
+            if not self._connected:
+                raise RuntimeError("Not connected")
+            start = min(float(t0), float(t1))
+            end = max(float(t0), float(t1))
+            rows = [
+                row
+                for row in self._stream_buffer
+                if row.get("t") is not None and start <= float(row["t"]) <= end
+            ]
+            return {
+                "ok": True,
+                "connected": True,
+                "device_id": self._device_id,
+                "sources": self._sources,
+                "phase_unit": PHASE_UNIT,
+                "raw": rows[-1]["raw"] if rows else [_nan()] * 8,
+                "raw_batch": [row["raw"] for row in rows],
+                "stream_time_s_batch": [row["t"] for row in rows],
+                "device_tick_batch": [row["tick"] for row in rows],
+                "sample_sequence_batch": [row["seq"] for row in rows],
+                "samples_in_batch": len(rows),
+                "sample_sequence": self._sample_sequence,
+                "poll_sequence": self._poll_sequence,
+                "buffer_samples": len(self._stream_buffer),
+                "window": {"t0": start, "t1": end, "duration_s": end - start},
+                "last_error": self._last_error,
+            }
+
 
 BRIDGE = LabOneBridge()
 
@@ -699,13 +871,40 @@ class RequestHandler(BaseHTTPRequestHandler):
         self._set_headers()
 
     def do_GET(self) -> None:  # noqa: N802
-        path = self.path.split("?", 1)[0]
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/health":
             self._json(BRIDGE.status())
             return
         if path == "/state":
             try:
-                payload = BRIDGE.poll()
+                query = parse_qs(parsed.query)
+                since_value = (query.get("since") or [None])[-1]
+                since_sample = int(since_value) if since_value not in (None, "") else None
+                payload = BRIDGE.poll(since_sample)
+                self._json(payload)
+            except Exception as exc:
+                self._json(
+                    {
+                        "ok": False,
+                        "connected": False,
+                        "last_error": str(exc),
+                        "raw": [_nan()] * 8,
+                        "raw_batch": [],
+                        "stream_time_s_batch": [],
+                        "samples_in_batch": 0,
+                    },
+                    status=HTTPStatus.SERVICE_UNAVAILABLE,
+                )
+            return
+        if path == "/samples":
+            try:
+                query = parse_qs(parsed.query)
+                t0_value = (query.get("t0") or [None])[-1]
+                t1_value = (query.get("t1") or [None])[-1]
+                if t0_value in (None, "") or t1_value in (None, ""):
+                    raise ValueError("t0 and t1 are required")
+                payload = BRIDGE.samples_between(float(t0_value), float(t1_value))
                 self._json(payload)
             except Exception as exc:
                 self._json(

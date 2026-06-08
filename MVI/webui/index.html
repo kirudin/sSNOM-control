@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MVI Imaging MVP</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="app">
+      <section class="card control">
+        <div class="row">
+          <button id="armBtn">Arm</button>
+          <button id="startBtn">Start Capture</button>
+          <button id="stopBtn" class="danger">Stop</button>
+        </div>
+        <div class="row selectors">
+          <label>Companion URL <input id="hf2StateUrl" value="http://127.0.0.1:8766/state" /></label>
+          <label>Signal <input id="hf2Signal" value="a" /></label>
+          <label>HF2 poll ms <input id="hf2PollMs" type="number" min="1" step="1" value="5" /></label>
+          <label>Pixel sample ms <input id="pixelSampleMs" type="number" min="0" step="0.1" value="0.5" /></label>
+        </div>
+        <div id="statusLine" class="status">state: idle</div>
+        <div class="pixel-stats">
+          <span>Pixel <strong id="pixelIndex">--</strong></span>
+          <span>Row <strong id="pixelRow">--</strong></span>
+          <span>FWD count <strong id="fwdCount">--</strong></span>
+          <span>BWD count <strong id="bwdCount">--</strong></span>
+        </div>
+      </section>
+
+      <section class="grid2">
+        <article class="card">
+          <h3 id="titleFwd">Companion a FWD</h3>
+          <canvas id="canvasA" width="420" height="280"></canvas>
+        </article>
+        <article class="card">
+          <h3 id="titleBwd">Companion a BWD</h3>
+          <canvas id="canvasD" width="420" height="280"></canvas>
+        </article>
+      </section>
+
+      <section class="diagnostic">
+        <article class="card">
+          <h3>FWD pixel count</h3>
+          <canvas id="canvasCountFwd" width="680" height="230"></canvas>
+        </article>
+        <article class="card">
+          <h3>BWD pixel count</h3>
+          <canvas id="canvasCountBwd" width="680" height="230"></canvas>
+        </article>
+      </section>
+
+      <section class="card">
+        <h3>Debug</h3>
+        <pre id="debugBox"></pre>
+      </section>
+    </main>
+    <script src="./script.js"></script>
+  </body>
+  </html>

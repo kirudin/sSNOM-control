@@ -1,0 +1,1157 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DelayLim Spectrum Review</title>
+    <link rel="stylesheet" href="./style.css" />
+    <style>
+      body.review-body {
+        min-height: 100vh;
+      }
+
+      .review-shell {
+        width: min(1780px, calc(100vw - 28px));
+        margin: 14px auto;
+        display: grid;
+        gap: 12px;
+      }
+
+      .review-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: var(--glass);
+        box-shadow: var(--shadow);
+      }
+
+      .review-topbar h1 {
+        margin: 0;
+        font-size: 1.12rem;
+        letter-spacing: -0.03em;
+      }
+
+      .review-topbar p {
+        margin: 3px 0 0;
+        color: var(--muted);
+        font-size: 0.72rem;
+      }
+
+      .review-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+
+      .theme-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 28px;
+        padding: 4px 9px 4px 5px;
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.52);
+        color: var(--text);
+        font-size: 0.62rem;
+        font-weight: 900;
+        cursor: pointer;
+      }
+
+      body.dark-theme .theme-toggle {
+        background: rgba(22, 30, 46, 0.78);
+        color: #f4f8ff;
+      }
+
+      .theme-toggle-knob {
+        width: 18px;
+        height: 18px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, #f8c25a, #f59e0b);
+        box-shadow: 0 0 0 2px rgba(245, 182, 58, 0.14);
+      }
+
+      body.dark-theme .theme-toggle-knob {
+        background: linear-gradient(180deg, #8fb3ff, #4f7bd8);
+        box-shadow: 0 0 0 2px rgba(123, 159, 231, 0.16);
+      }
+
+      .review-workspace {
+        display: grid;
+        grid-template-columns: minmax(330px, 0.22fr) minmax(0, 1fr);
+        gap: 12px;
+        align-items: start;
+      }
+
+      .review-main-stack {
+        display: grid;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .dataset-browser {
+        position: sticky;
+        top: 12px;
+      }
+
+      .dataset-body {
+        display: grid;
+        gap: 10px;
+        padding: 12px;
+      }
+
+      .dataset-root {
+        padding: 8px 9px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(63, 115, 200, 0.08);
+      }
+
+      .dataset-root span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.56rem;
+        font-weight: 900;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+
+      .dataset-root strong {
+        display: block;
+        margin-top: 4px;
+        font-size: 0.7rem;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .dataset-scan-status {
+        margin: -2px 0 0;
+        padding: 8px 9px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(11, 18, 32, 0.14);
+        color: var(--muted);
+        font-size: 0.62rem;
+        font-weight: 850;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+
+      body.dark-theme .dataset-scan-status {
+        background: rgba(22, 30, 46, 0.64);
+      }
+
+      .dataset-section-title {
+        margin: 2px 0 0;
+        color: var(--muted);
+        font-size: 0.62rem;
+        font-weight: 950;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+
+      .dataset-tree {
+        display: grid;
+        gap: 5px;
+        max-height: 610px;
+        overflow-y: auto;
+        padding-right: 2px;
+        scrollbar-width: thin;
+      }
+
+      .dataset-session {
+        display: grid;
+        gap: 3px;
+        padding: 7px 8px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.48);
+        cursor: pointer;
+      }
+
+      body.dark-theme .dataset-session {
+        background: rgba(22, 30, 46, 0.72);
+      }
+
+      .dataset-session.active {
+        border-color: rgba(123, 178, 255, 0.52);
+        background: rgba(63, 115, 200, 0.13);
+      }
+
+      .dataset-session-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .dataset-session-head strong {
+        display: block;
+        max-width: 132px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 0.68rem;
+      }
+
+      .dataset-session-head span {
+        color: var(--muted);
+        font-size: 0.53rem;
+        font-weight: 800;
+      }
+
+      .dataset-count {
+        flex: 0 0 auto;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: rgba(51, 209, 122, 0.14);
+        color: #a9f5c7;
+        font-size: 0.52rem;
+        font-weight: 950;
+      }
+
+      .dataset-file-list {
+        display: grid;
+        gap: 5px;
+      }
+
+      .dataset-file {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 26px;
+        padding: 5px 7px;
+        border-radius: 9px;
+        background: rgba(11, 18, 32, 0.18);
+        color: var(--text);
+        font-size: 0.62rem;
+        font-weight: 800;
+      }
+
+      .dataset-file.image-file {
+        background: rgba(63, 115, 200, 0.18);
+      }
+
+      .dataset-file.image-file span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      body.dark-theme .dataset-file {
+        color: #dce8ff;
+      }
+
+      .dataset-file em {
+        color: var(--muted);
+        font-style: normal;
+        font-size: 0.56rem;
+        font-weight: 900;
+        text-transform: uppercase;
+      }
+
+      .dataset-footer {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+
+      .dataset-footer .btn {
+        min-width: 0;
+        min-height: 30px;
+        padding: 6px 8px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 0.68rem;
+      }
+
+      .image-control-card {
+        display: grid;
+        gap: 7px;
+        padding: 9px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(63, 115, 200, 0.08);
+      }
+
+      body.dark-theme .image-control-card {
+        background: rgba(22, 30, 46, 0.58);
+      }
+
+      .image-control-title {
+        display: grid;
+        gap: 2px;
+      }
+
+      .image-control-title span {
+        color: var(--muted);
+        font-size: 0.54rem;
+        font-weight: 950;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+
+      .image-control-title strong {
+        color: var(--text);
+        font-size: 0.64rem;
+        line-height: 1.35;
+      }
+
+      .image-control-actions {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .image-control-card .flatten-select {
+        width: 100%;
+      }
+
+      .review-grid {
+        display: grid;
+        grid-template-columns: minmax(500px, 1.12fr) minmax(560px, 1fr);
+        gap: 12px;
+        align-items: start;
+      }
+
+      .review-panel {
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: var(--glass);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .review-panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .review-panel-head h2 {
+        margin: 0;
+        font-size: 0.92rem;
+      }
+
+      .review-panel-head span {
+        color: var(--muted);
+        font-size: 0.66rem;
+        font-weight: 750;
+      }
+
+      .review-version-card {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 7px;
+        margin: 12px 12px 0;
+        padding: 10px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: rgba(63, 115, 200, 0.08);
+      }
+
+      .review-version-card p {
+        min-width: 0;
+        margin: 0;
+        padding: 7px 8px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.42);
+      }
+
+      body.dark-theme .review-version-card p {
+        background: rgba(22, 30, 46, 0.68);
+      }
+
+      .review-version-card span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.54rem;
+        font-weight: 950;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .review-version-card strong {
+        display: block;
+        margin-top: 3px;
+        color: var(--text);
+        font-size: 0.64rem;
+        overflow-wrap: anywhere;
+      }
+
+      .image-toolbar,
+      .review-filter-row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+
+      .image-toolbar {
+        display: grid;
+        gap: 6px;
+        justify-items: start;
+      }
+
+      .image-toolbar-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+
+      .image-toolbar-row.processing-row {
+        gap: 6px;
+      }
+
+      .review-chip {
+        min-height: 28px;
+        padding: 5px 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.52);
+        color: var(--text);
+        font-size: 0.66rem;
+        font-weight: 850;
+      }
+
+      body.dark-theme .review-chip {
+        background: rgba(22, 30, 46, 0.78);
+        color: #f4f8ff;
+      }
+
+      .review-chip.active {
+        border-color: rgba(123, 178, 255, 0.62);
+        background: linear-gradient(180deg, rgba(108, 156, 232, 0.98), rgba(63, 115, 200, 0.94));
+        color: #fff;
+      }
+
+      .flatten-select {
+        min-height: 28px;
+        padding: 5px 9px;
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.52);
+        color: var(--text);
+        font-size: 0.66rem;
+        font-weight: 850;
+      }
+
+      body.dark-theme .flatten-select {
+        background: rgba(22, 30, 46, 0.78);
+        color: #f4f8ff;
+      }
+
+      .image-stage {
+        padding: 14px;
+      }
+
+      .image-frame {
+        position: relative;
+        height: 640px;
+        border: 1px solid rgba(65, 91, 139, 0.28);
+        border-radius: 16px;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 28% 35%, rgba(255, 229, 167, 0.95), transparent 10%),
+          radial-gradient(circle at 62% 45%, rgba(99, 179, 255, 0.9), transparent 16%),
+          radial-gradient(circle at 42% 64%, rgba(255, 105, 117, 0.72), transparent 14%),
+          linear-gradient(135deg, #182238, #315c83 42%, #d5e8d0 70%, #46364d);
+      }
+
+      .image-frame::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255,255,255,0.12) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255,255,255,0.12) 1px, transparent 1px);
+        background-size: 48px 48px;
+        mix-blend-mode: screen;
+        opacity: 0.42;
+      }
+
+      .image-frame::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(115deg, rgba(255,255,255,0.22), transparent 34%, rgba(0,0,0,0.16));
+        mix-blend-mode: soft-light;
+        opacity: 0.42;
+        pointer-events: none;
+      }
+
+      .mvi-cache-image {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        background: #07101f;
+        image-rendering: auto;
+        z-index: 0;
+      }
+
+      .mvi-data-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        background: #07101f;
+        image-rendering: auto;
+        z-index: 0;
+      }
+
+      .mvi-empty-note {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        color: rgba(255,255,255,0.78);
+        font-size: 0.86rem;
+        font-weight: 900;
+        text-align: center;
+      }
+
+      .image-processing-badge {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        z-index: 2;
+        display: grid;
+        gap: 2px;
+        padding: 7px 10px;
+        border: 1px solid rgba(255,255,255,0.34);
+        border-radius: 12px;
+        background: rgba(11, 18, 32, 0.72);
+        color: #ffffff;
+        backdrop-filter: blur(10px);
+        box-shadow: 0 8px 18px rgba(0,0,0,0.24);
+      }
+
+      .image-processing-badge span {
+        color: rgba(255,255,255,0.68);
+        font-size: 0.52rem;
+        font-weight: 900;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+
+      .image-processing-badge strong {
+        font-size: 0.66rem;
+      }
+
+      .image-scale {
+        position: absolute;
+        left: 18px;
+        bottom: 18px;
+        display: grid;
+        gap: 5px;
+        color: #ffffff;
+        font-size: 0.66rem;
+        font-weight: 850;
+        text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+      }
+
+      .scale-bar {
+        width: 120px;
+        height: 5px;
+        border-radius: 999px;
+        background: #ffffff;
+        box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+      }
+
+      .map-marker {
+        position: absolute;
+        width: 12px;
+        height: 12px;
+        border: 2px solid rgba(255, 255, 255, 0.78);
+        border-radius: 50%;
+        background: rgba(255, 59, 48, 0.58);
+        box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.12), 0 5px 10px rgba(0,0,0,0.18);
+        transform: translate(-50%, -50%);
+        opacity: 0.72;
+      }
+
+      .map-marker.active {
+        width: 16px;
+        height: 16px;
+        background: rgba(51, 209, 122, 0.72);
+        border-color: rgba(255, 255, 255, 0.88);
+        box-shadow: 0 0 0 4px rgba(51, 209, 122, 0.14), 0 7px 13px rgba(0,0,0,0.22);
+        opacity: 0.86;
+      }
+
+      .map-marker.primary {
+        box-shadow: 0 0 0 2px rgba(255,255,255,0.95), 0 0 0 7px rgba(51, 209, 122, 0.16), 0 7px 13px rgba(0,0,0,0.22);
+      }
+
+      .marker-label {
+        position: absolute;
+        transform: translate(8px, -20px);
+        padding: 2px 5px;
+        border-radius: 999px;
+        background: rgba(11, 18, 32, 0.58);
+        color: white;
+        font-size: 0.5rem;
+        font-weight: 900;
+        white-space: nowrap;
+        letter-spacing: 0.02em;
+      }
+
+      .image-footer {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      .image-footer .metric-card {
+        padding: 7px 8px;
+        border-radius: 10px;
+      }
+
+      .image-footer .metric-card span {
+        font-size: 0.5rem;
+      }
+
+      .image-footer .metric-card strong {
+        margin-top: 3px;
+        font-size: 0.72rem;
+      }
+
+      .metric-card {
+        padding: 9px 10px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(255,255,255,0.48);
+      }
+
+      body.dark-theme .metric-card {
+        background: rgba(22, 30, 46, 0.68);
+      }
+
+      .metric-card span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.58rem;
+        font-weight: 850;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+      }
+
+      .metric-card strong {
+        display: block;
+        margin-top: 4px;
+        font-size: 0.88rem;
+      }
+
+      .detail-grid {
+        display: grid;
+        grid-template-rows: auto auto auto auto;
+        gap: 8px;
+        padding: 12px;
+      }
+
+      .spectrum-control-bar {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 7px;
+        align-items: center;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(255,255,255,0.46);
+      }
+
+      body.dark-theme .spectrum-control-bar {
+        background: rgba(22, 30, 46, 0.66);
+      }
+
+      .spectrum-channel-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 7px 10px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(255,255,255,0.42);
+      }
+
+      body.dark-theme .spectrum-channel-bar {
+        background: rgba(22, 30, 46, 0.58);
+      }
+
+      .spectrum-channel-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 24px;
+        padding: 4px 9px;
+        border: 1px solid rgba(128, 147, 180, 0.35);
+        border-radius: 999px;
+        background: rgba(255,255,255,0.24);
+        color: var(--muted);
+        font-size: 0.62rem;
+        font-weight: 900;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+
+      .spectrum-channel-chip span {
+        width: 9px;
+        height: 9px;
+        border-radius: 999px;
+        background: var(--channel-color);
+        opacity: 0.45;
+      }
+
+      .spectrum-channel-chip em {
+        padding: 2px 5px;
+        border-radius: 999px;
+        background: rgba(9, 15, 26, 0.42);
+        color: rgba(255,255,255,0.88);
+        font-size: 0.46rem;
+        font-style: normal;
+        letter-spacing: 0.06em;
+      }
+
+      .spectrum-channel-chip.active {
+        border-color: color-mix(in srgb, var(--channel-color), #ffffff 28%);
+        background: color-mix(in srgb, var(--channel-color), transparent 82%);
+        color: #ffffff;
+      }
+
+      .spectrum-channel-chip.active span {
+        opacity: 1;
+      }
+
+      .spectrum-channel-empty {
+        color: var(--muted);
+        font-size: 0.62rem;
+        font-weight: 900;
+      }
+
+      .review-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 28px;
+        padding: 4px 8px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: rgba(255,255,255,0.38);
+        color: var(--muted);
+        font-size: 0.62rem;
+        font-weight: 900;
+        white-space: nowrap;
+      }
+
+      body.dark-theme .review-toggle {
+        background: rgba(12, 18, 31, 0.58);
+        color: #c7d5ee;
+      }
+
+      .review-toggle input {
+        accent-color: var(--blue);
+      }
+
+      .review-slider {
+        display: grid;
+        gap: 3px;
+        min-width: 0;
+      }
+
+      .review-slider span {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        color: var(--muted);
+        font-size: 0.56rem;
+        font-weight: 900;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+
+      .review-slider b {
+        color: var(--text);
+        font-size: 0.58rem;
+      }
+
+      body.dark-theme .review-slider b {
+        color: #ffffff;
+      }
+
+      .review-slider input[type="range"] {
+        width: 100%;
+        accent-color: var(--blue);
+      }
+
+      .selected-card {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: rgba(255,255,255,0.52);
+      }
+
+      body.dark-theme .selected-card {
+        background: rgba(22, 30, 46, 0.68);
+      }
+
+      .selected-card h3 {
+        margin: 0;
+        font-size: 0.98rem;
+      }
+
+      .selected-card p {
+        margin: 5px 0 0;
+        color: var(--muted);
+        font-size: 0.66rem;
+      }
+
+      .status-pill {
+        align-self: start;
+        padding: 5px 9px;
+        border-radius: 999px;
+        background: rgba(51, 209, 122, 0.14);
+        color: #137b43;
+        font-size: 0.62rem;
+        font-weight: 950;
+      }
+
+      body.dark-theme .status-pill {
+        color: #a9f5c7;
+      }
+
+      .spectrum-preview {
+        border: 1px solid rgba(65, 91, 139, 0.28);
+        border-radius: 16px;
+        background: #d8e1ee;
+        overflow: hidden;
+        height: 520px;
+        min-height: 480px;
+      }
+
+      .spectrum-preview canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .marker-table {
+        border-top: 1px solid var(--line);
+        padding: 12px 14px 14px;
+      }
+
+      .marker-strip {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        padding-bottom: 4px;
+        scrollbar-width: thin;
+      }
+
+      .marker-token {
+        flex: 0 0 auto;
+        display: grid;
+        gap: 2px;
+        min-width: 132px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(255,255,255,0.5);
+      }
+
+      body.dark-theme .marker-token {
+        background: rgba(22, 30, 46, 0.72);
+      }
+
+      .marker-token.active {
+        border-color: rgba(63, 115, 200, 0.55);
+        background: rgba(63, 115, 200, 0.12);
+      }
+
+      .marker-token.primary {
+        border-color: rgba(51, 209, 122, 0.72);
+      }
+
+      .marker-token strong {
+        font-size: 0.7rem;
+      }
+
+      .marker-token span {
+        color: var(--muted);
+        font-size: 0.58rem;
+      }
+
+      @media (max-width: 1180px) {
+        .review-workspace {
+          grid-template-columns: 1fr;
+        }
+
+        .dataset-browser {
+          position: static;
+        }
+
+        .dataset-tree {
+          max-height: 280px;
+        }
+
+        .review-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .spectrum-control-bar {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .spectrum-preview {
+          height: 420px;
+          min-height: 360px;
+        }
+
+        .image-frame {
+          height: 520px;
+        }
+      }
+    </style>
+  </head>
+  <body class="review-body dark-theme">
+    <div class="ambient ambient-a"></div>
+    <div class="ambient ambient-b"></div>
+
+    <main class="review-shell">
+      <header class="review-topbar">
+        <div>
+          <h1>MVI Image Map / TR Spectrum Review</h1>
+          <p>Review spectra by spatial marker without touching delay-stage acquisition controls.</p>
+        </div>
+        <div class="review-actions">
+          <button class="theme-toggle" id="themeToggleButton" type="button" aria-pressed="true" onclick="const isDark = document.body.classList.toggle('dark-theme'); this.setAttribute('aria-pressed', String(isDark)); this.querySelector('.theme-toggle-label').textContent = isDark ? 'Dark' : 'Light'; try { localStorage.setItem('spectrum-review-theme', isDark ? 'dark' : 'light'); } catch (_error) {}">
+            <span class="theme-toggle-knob" aria-hidden="true"></span>
+            <span class="theme-toggle-label">Dark</span>
+          </button>
+          <button class="btn secondary" type="button" disabled title="Folder picker will be connected after dataset root selection is finalized.">Browse dataset</button>
+          <button class="btn secondary" type="button">Refresh index</button>
+        </div>
+      </header>
+
+      <section class="review-workspace">
+        <aside class="review-panel dataset-browser">
+          <div class="review-panel-head">
+            <div>
+              <h2>Dataset Browser</h2>
+              <span>Session-first file navigation</span>
+            </div>
+              <button class="review-chip" type="button" disabled>Live index</button>
+          </div>
+          <div class="review-version-card" aria-label="Spectrum review module information">
+            <p><span>Version</span><strong>v0.1 standalone</strong></p>
+            <p><span>Updated</span><strong>2026.06.05</strong></p>
+            <p><span>Developer</span><strong>Hwi Je Woo</strong></p>
+            <p><span>Email</span><strong>hjwoo.aron@gmail.com</strong></p>
+          </div>
+          <div class="dataset-body">
+            <div class="dataset-root">
+              <span>Root folder</span>
+              <strong>C:/VistaScan/Experiments/2026-06</strong>
+            </div>
+            <p class="dataset-scan-status">Folder scan is idle. Open a folder containing saved delaylim spectrum txt files.</p>
+            <p class="dataset-section-title">MVI files in folder</p>
+            <div class="dataset-tree">
+              <article class="dataset-session active">
+                <div class="dataset-session-head">
+                  <div>
+                    <strong>WSe2_PhC0053.txt</strong>
+                    <span>2026-06-05</span>
+                  </div>
+                  <span class="dataset-count">4 spectra</span>
+                </div>
+              </article>
+
+              <article class="dataset-session">
+                <div class="dataset-session-head">
+                  <div>
+                    <strong>WSe2_PhC0049.txt</strong>
+                    <span>2026-06-05</span>
+                  </div>
+                  <span class="dataset-count">2 spectra</span>
+                </div>
+              </article>
+
+              <article class="dataset-session">
+                <div class="dataset-session-head">
+                  <div>
+                    <strong>Au_tip_response.txt</strong>
+                    <span>2026-06-04</span>
+                  </div>
+                  <span class="dataset-count">7 spectra</span>
+                </div>
+              </article>
+            </div>
+            <div class="image-control-card" aria-label="Image display controls">
+              <div class="image-control-title">
+                <span>Image controls</span>
+                <strong>Raw preview + blue-orange</strong>
+              </div>
+              <select class="flatten-select cmap-select" aria-label="Image colormap">
+                <option selected>Cmap: blue-orange</option>
+                <option>Cmap: turbo</option>
+                <option>Cmap: gray</option>
+                <option>Cmap: afmhot</option>
+                <option>Cmap: magma</option>
+                <option>Cmap: viridis</option>
+                <option>Cmap: plasma</option>
+                <option>Cmap: cividis</option>
+              </select>
+              <div class="image-control-actions">
+                <button class="review-chip" type="button">Flatten</button>
+                <button class="review-chip" type="button">Reset</button>
+                <button class="review-chip" type="button">Auto contrast</button>
+              </div>
+            </div>
+            <div class="dataset-footer">
+              <button class="btn secondary" type="button">Open folder</button>
+              <input id="folderPickerInput" type="file" multiple webkitdirectory hidden />
+            </div>
+          </div>
+        </aside>
+
+        <div class="review-main-stack">
+      <section class="review-grid">
+        <section class="review-panel">
+          <div class="review-panel-head">
+            <div>
+              <h2>MVI Image</h2>
+              <span>Topography / WSe2_PhC0053</span>
+            </div>
+            <div class="image-toolbar">
+              <div class="image-toolbar-row channel-row">
+                <button class="review-chip" type="button">Topography</button>
+                <button class="review-chip" type="button">Amplitude FWD</button>
+                <button class="review-chip" type="button">Phase FWD</button>
+              </div>
+            </div>
+          </div>
+          <div class="image-stage">
+            <div class="image-frame" aria-label="MVI image viewer">
+              <div class="image-processing-badge">
+                <span>Image correction</span>
+                <strong>1st-order plane flatten</strong>
+              </div>
+              <div class="map-marker active" style="left: 38%; top: 46%;"><span class="marker-label">0039</span></div>
+              <div class="map-marker" style="left: 58%; top: 32%;"><span class="marker-label">0038</span></div>
+              <div class="map-marker" style="left: 71%; top: 58%;"><span class="marker-label">0037</span></div>
+              <div class="map-marker" style="left: 24%; top: 68%;"><span class="marker-label">0036</span></div>
+              <div class="image-scale"><div class="scale-bar"></div><span>2.0 um</span></div>
+            </div>
+            <div class="image-footer">
+              <div class="metric-card"><span>Pixel</span><strong>142, 087</strong></div>
+              <div class="metric-card"><span>Scanner X/Y</span><strong>1.84 / -0.52 um</strong></div>
+              <div class="metric-card"><span>Spectra</span><strong>4 markers</strong></div>
+              <div class="metric-card"><span>Image source</span><strong>VistaScan latest</strong></div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="review-panel">
+          <div class="review-panel-head">
+            <div>
+              <h2>Selected Spectrum</h2>
+              <span>Marker click updates this panel</span>
+            </div>
+              <button class="review-chip" type="button" disabled>Export visible</button>
+          </div>
+          <div class="detail-grid">
+            <div class="selected-card">
+              <div>
+                <h3>Spectrum 0039</h3>
+                <p>GenLockin R / GenLockin Theta | 240 pts | A -> B</p>
+              </div>
+              <span class="status-pill">Linked</span>
+            </div>
+
+            <div class="spectrum-channel-bar" aria-label="TR spectrum channel selection">
+              <span class="spectrum-channel-empty">No channels loaded</span>
+            </div>
+
+            <div class="spectrum-control-bar" aria-label="TR spectrum display controls">
+              <label class="review-toggle">
+                <input type="checkbox" checked />
+                <span>Normalize</span>
+              </label>
+              <label class="review-toggle">
+                <input type="checkbox" />
+                <span>Spec offset</span>
+              </label>
+              <label class="review-slider">
+                <span>Alpha <b>100%</b></span>
+                <input type="range" min="25" max="100" step="5" value="100" />
+              </label>
+              <label class="review-slider">
+                <span>Line <b>2.8</b></span>
+                <input type="range" min="0.8" max="5" step="0.1" value="2.8" />
+              </label>
+              <label class="review-slider">
+                <span>SG win <b>5</b></span>
+                <input type="range" min="3" max="31" step="2" value="5" />
+              </label>
+              <label class="review-slider">
+                <span>Spec offset <b>18%</b></span>
+                <input type="range" min="0" max="100" step="1" value="18" />
+              </label>
+            </div>
+
+            <div class="spectrum-preview">
+              <canvas class="spectrum-canvas" role="img" aria-label="TR spectrum plot"></canvas>
+            </div>
+
+          </div>
+        </aside>
+      </section>
+
+      <section class="review-panel marker-table">
+        <div class="review-panel-head" style="padding:0 0 10px; border-bottom:0;">
+          <div>
+            <h2>Spectrum Markers</h2>
+            <span>Compact list for quick navigation across the current MVI image.</span>
+          </div>
+          <div class="review-filter-row">
+            <button class="review-chip active" type="button" data-marker-filter="all">Show all</button>
+            <button class="review-chip" type="button" data-marker-filter="notes">Notes</button>
+          </div>
+        </div>
+        <div class="marker-strip">
+          <div class="marker-token active"><strong>Spectrum 0039</strong><span>x 1.84, y -0.52 | 240 pts</span></div>
+          <div class="marker-token"><strong>Spectrum 0038</strong><span>x 0.91, y 0.38 | 240 pts</span></div>
+          <div class="marker-token"><strong>Spectrum 0037</strong><span>x 2.43, y -1.21 | 238/240 pts</span></div>
+          <div class="marker-token"><strong>Spectrum 0036</strong><span>x -0.66, y -1.58 | 240 pts</span></div>
+          <div class="marker-token"><strong>Spectrum 0035</strong><span>x -1.18, y 0.76 | 240 pts</span></div>
+        </div>
+      </section>
+        </div>
+      </section>
+    </main>
+    <script src="./review.js?v=multi-spectrum-compare-4"></script>
+  </body>
+</html>

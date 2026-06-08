@@ -250,6 +250,14 @@ class LimotionController:
         response = self.send_command(ser, "M4102\r\n")
         return self._parse_int_response("M4102", response)
 
+    def ping(self, ser: serial.Serial) -> dict:
+        status = self.read_status(ser)
+        pos = self.read_pos(ser)
+        return {
+            "status": status,
+            "pos": pos,
+        }
+
     def read_homing(self, ser: serial.Serial) -> int:
         response = self.send_command(ser, "M4000", wait_s=0.05)
         return self._parse_int_response("M4000", response)

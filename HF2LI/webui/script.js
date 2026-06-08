@@ -121,6 +121,8 @@ const state = {
     lastError: null,
     importError: null,
     lastSampleTs: null,
+    lastSampleSeq: null,
+    sourceUpdating: false,
     deviceTimeOrigin: null,
     wallTimeOrigin: null,
   },
@@ -1520,6 +1522,7 @@ async function apiRequest(path, options = {}) {
 
 async function bridgeSetSources(sources) {
   if (!state.bridge.connected) return;
+  state.bridge.sourceUpdating = true;
   try {
     const payloadSources = buildBridgeSourcePayload(sources);
     const payload = await apiRequest("/sources", {
@@ -1530,8 +1533,9 @@ async function bridgeSetSources(sources) {
     if (Array.isArray(payload.sources) && payload.sources.length) {
       state.channelSources = normalizeSourcesArray(payload.sources);
       syncSourceNamesFromMap();
-      buildChannelMap();
     }
+    state.bridge.lastSampleSeq = null;
+    state.lastRenderSignature = "";
     const laboneRateSps = getLabOneMappedRateSps(payload);
     await applyAutoSyncFromLabOneRate(laboneRateSps, { skipBridgeConfig: false });
     saveAppSettings();
@@ -1540,6 +1544,8 @@ async function bridgeSetSources(sources) {
   } catch (error) {
     pushLog(`Source map update failed: ${error.message}`, "warn");
     return null;
+  } finally {
+    state.bridge.sourceUpdating = false;
   }
 }
 
@@ -1703,6 +1709,14 @@ function clearStreamingBuffers() {
   resetAllPhaseTrackers();
   state.bridge.deviceTimeOrigin = null;
   state.bridge.wallTimeOrigin = null;
+  state.bridge.lastSampleSeq = null;
+  state.lastRenderSignature = "";
+}
+
+function resetRawChannelTrace(index) {
+  if (index < 0 || index >= state.rawTraces.length) return;
+  state.rawTraces[index] = Array.from({ length: state.timeTrace.length }, () => NaN);
+  resetPhaseTracker(index);
   state.lastRenderSignature = "";
 }
 
@@ -1837,18 +1851,25 @@ async function bridgeDisconnect() {
 }
 
 async function pollBridgeState() {
-  if (!state.bridge.connected || state.paused || state.bridge.inFlight) return;
+  if (!state.bridge.connected || state.paused || state.bridge.inFlight || state.bridge.sourceUpdating) return;
   state.bridge.inFlight = true;
   try {
-    const payload = await apiRequest("/state");
+    const sinceQuery = Number.isFinite(state.bridge.lastSampleSeq)
+      ? `?since=${encodeURIComponent(String(state.bridge.lastSampleSeq))}`
+      : "";
+    const payload = await apiRequest(`/state${sinceQuery}`);
     state.bridge.lastSampleTs = payload.timestamp || null;
     state.bridge.pollLatencyMs = Number(payload.latency_ms) || null;
     updateBridgeLatencyText();
 
     if (Array.isArray(payload.raw_batch) && payload.raw_batch.length > 0) {
       ingestRawBatch(payload.raw_batch, payload.stream_time_s_batch);
-    } else if (Array.isArray(payload.raw) && payload.raw.length >= 8) {
+    } else if (!sinceQuery && Array.isArray(payload.raw) && payload.raw.length >= 8) {
       ingestRawSample(payload.raw, resolveSampleTime(payload));
+    }
+    const sampleSequence = Number(payload.sample_sequence);
+    if (Number.isFinite(sampleSequence)) {
+      state.bridge.lastSampleSeq = sampleSequence;
     }
     updateBridgeBadge("live", "LabOne linked", `Device ${payload.device_id || state.bridge.deviceId || ""}`.trim());
   } catch (error) {
@@ -3137,9 +3158,10 @@ function buildChannelMap() {
       state.channelVisible[index] = active;
       state.channelMapLocked[index] = active;
       if (active) {
-        syncSourceNamesFromMap();
-        await bridgeSetSources(state.channelSources);
+        resetRawChannelTrace(index);
       }
+      syncSourceNamesFromMap();
+      await bridgeSetSources(state.channelSources);
       saveAppSettings();
       buildChannelMap();
     });
@@ -3157,28 +3179,36 @@ function buildChannelMap() {
   });
 
   elements.channelMapGrid.querySelectorAll("select[data-channel-demod]").forEach((select) => {
-    select.addEventListener("change", () => {
+    select.addEventListener("change", async () => {
       const index = Number(select.dataset.channelDemod);
       const source = normalizeSource(state.channelSources[index], index);
       source.index = Math.max(0, Number(select.value) || 0);
       source.label = toSourceLabel(source, index);
       state.channelSources[index] = source;
       resetPhaseTracker(index);
+      resetRawChannelTrace(index);
       syncSourceNamesFromMap();
+      if (state.bridge.connected && (state.channelVisible[index] || formulaUsesChannel(index))) {
+        await bridgeSetSources(state.channelSources);
+      }
       saveAppSettings();
       buildChannelMap();
     });
   });
 
   elements.channelMapGrid.querySelectorAll("select[data-channel-field]").forEach((select) => {
-    select.addEventListener("change", () => {
+    select.addEventListener("change", async () => {
       const index = Number(select.dataset.channelField);
       const source = normalizeSource(state.channelSources[index], index);
       source.field = normalizeFieldName(select.value);
       source.label = toSourceLabel(source, index);
       state.channelSources[index] = source;
       resetPhaseTracker(index);
+      resetRawChannelTrace(index);
       syncSourceNamesFromMap();
+      if (state.bridge.connected && (state.channelVisible[index] || formulaUsesChannel(index))) {
+        await bridgeSetSources(state.channelSources);
+      }
       saveAppSettings();
       buildChannelMap();
     });

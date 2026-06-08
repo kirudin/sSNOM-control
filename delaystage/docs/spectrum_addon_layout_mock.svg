@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8fbff"/>
+      <stop offset="0.55" stop-color="#eef4fb"/>
+      <stop offset="1" stop-color="#e8f0fa"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f6f9fe"/>
+    </linearGradient>
+    <linearGradient id="curveCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f2f7ff"/>
+    </linearGradient>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="18" flood-color="#93a8c5" flood-opacity="0.22"/>
+    </filter>
+    <style>
+      text { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; fill: #172033; }
+      .title { font-size: 16px; font-weight: 750; }
+      .sub { font-size: 10px; fill: #6f7f99; font-weight: 550; }
+      .tiny { font-size: 9px; fill: #8192ad; }
+      .label { font-size: 12px; font-weight: 700; fill: #2c3852; }
+      .value { font-size: 15px; font-weight: 750; fill: #172033; }
+      .blue { fill: #477ed8; }
+      .orange { fill: #ee9b2e; }
+      .red { fill: #ff5048; }
+      .green { fill: #29c276; }
+      .stroke { stroke: #d5e1f1; stroke-width: 1.1; }
+      .axis { stroke: #96add0; stroke-width: 1.4; }
+      .grid { stroke: #dce7f5; stroke-width: 1; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" rx="18" fill="url(#page)"/>
+
+  <text x="24" y="34" class="sub">Layout idea: Delay Stage Control remains the base. Spectrum add-on becomes a dedicated lower module.</text>
+
+  <!-- Base delay stage area, simplified from current screen -->
+  <g opacity="0.92">
+    <rect x="24" y="54" width="220" height="132" rx="16" fill="url(#card)" filter="url(#softShadow)"/>
+    <text x="40" y="84" class="title">Version</text>
+    <text x="40" y="112" class="sub">v2.0 delaylim / ping checked</text>
+    <text x="40" y="136" class="sub">API RTT / device poll</text>
+
+    <rect x="24" y="202" width="220" height="112" rx="16" fill="url(#card)" filter="url(#softShadow)"/>
+    <text x="40" y="232" class="title">Connection</text>
+    <circle cx="52" cy="260" r="8" fill="#29c276"/>
+    <text x="68" y="264" class="label">Real ping OK</text>
+    <text x="40" y="288" class="sub">M4102 + M4100 response</text>
+
+    <rect x="24" y="330" width="220" height="64" rx="16" fill="url(#card)" filter="url(#softShadow)"/>
+    <rect x="42" y="350" width="184" height="26" rx="10" fill="#477ed8"/>
+    <text x="109" y="368" font-size="12" font-weight="750" fill="#fff">Homing</text>
+
+    <rect x="260" y="54" width="1040" height="132" rx="16" fill="url(#card)" filter="url(#softShadow)"/>
+    <text x="280" y="84" class="title">Stage Schematic</text>
+    <rect x="280" y="102" width="1000" height="60" rx="14" fill="#eef6ff" stroke="#c9daf1"/>
+    <line x1="305" y1="134" x2="1255" y2="134" stroke="#c5d8ef" stroke-width="2"/>
+    <circle cx="680" cy="114" r="15" fill="#477ed8"/>
+    <text x="675" y="119" font-size="10" font-weight="750" fill="#fff">A</text>
+    <circle cx="780" cy="114" r="15" fill="#477ed8"/>
+    <text x="775" y="119" font-size="10" font-weight="750" fill="#fff">B</text>
+    <line x1="725" y1="105" x2="725" y2="160" stroke="#29c276" stroke-width="2"/>
+
+    <rect x="260" y="202" width="1040" height="192" rx="16" fill="url(#card)" filter="url(#softShadow)"/>
+    <text x="280" y="232" class="title">Motion control</text>
+    <text x="280" y="258" class="sub">A/B/velocity/accel from this panel are reused by Spectrum Acquisition.</text>
+    <g>
+      <rect x="280" y="280" width="150" height="30" rx="8" fill="#fff" stroke="#b9cae5"/>
+      <rect x="445" y="280" width="150" height="30" rx="8" fill="#fff" stroke="#b9cae5"/>
+      <rect x="610" y="280" width="150" height="30" rx="8" fill="#fff" stroke="#b9cae5"/>
+      <rect x="775" y="280" width="150" height="30" rx="8" fill="#fff" stroke="#b9cae5"/>
+      <rect x="940" y="280" width="150" height="30" rx="8" fill="#fff" stroke="#b9cae5"/>
+      <rect x="1105" y="280" width="170" height="30" rx="8" fill="#ee9b2e"/>
+      <rect x="280" y="326" width="150" height="30" rx="8" fill="#fff" stroke="#d5e1f1"/>
+      <rect x="445" y="326" width="150" height="30" rx="8" fill="#fff" stroke="#d5e1f1"/>
+      <rect x="610" y="326" width="150" height="30" rx="8" fill="#477ed8"/>
+      <rect x="775" y="326" width="150" height="30" rx="8" fill="#ff5048"/>
+      <rect x="940" y="326" width="150" height="30" rx="8" fill="#fff" stroke="#d5e1f1"/>
+      <rect x="1105" y="326" width="170" height="30" rx="8" fill="#fff" stroke="#d5e1f1"/>
+    </g>
+
+    <rect x="1320" y="54" width="220" height="340" rx="16" fill="url(#card)" filter="url(#softShadow)"/>
+    <text x="1336" y="84" class="title">Time-speed graph</text>
+    <rect x="1352" y="126" width="152" height="238" fill="#f8fbff" stroke="#477ed8"/>
+    <polyline points="1372,338 1408,172 1482,172 1500,338" fill="none" stroke="#477ed8" stroke-width="4"/>
+  </g>
+
+  <!-- Module tabs -->
+  <rect x="24" y="430" width="1516" height="42" rx="16" fill="#ffffff" filter="url(#softShadow)"/>
+  <rect x="40" y="440" width="170" height="24" rx="12" fill="#dfeeff"/>
+  <text x="71" y="456" class="sub blue">Delay Stage</text>
+  <rect x="220" y="440" width="190" height="24" rx="12" fill="#477ed8"/>
+  <text x="257" y="456" font-size="10" font-weight="750" fill="#fff">Time Spectrum</text>
+  <rect x="420" y="440" width="210" height="24" rx="12" fill="#fff" stroke="#d5e1f1"/>
+  <text x="464" y="456" class="tiny">Hyperspectral later</text>
+
+  <!-- Spectrum add-on layout -->
+  <rect x="24" y="494" width="1516" height="456" rx="20" fill="url(#card)" stroke="#cfddec" filter="url(#softShadow)"/>
+  <text x="44" y="528" class="title">Time-resolved Spectrum</text>
+  <text x="232" y="528" class="sub">Acquire one curve by moving delay stage through A/B while reading VistaScan signal.</text>
+
+  <!-- Left controls, same column as base -->
+  <rect x="44" y="552" width="220" height="176" rx="16" fill="#fbfdff" stroke="#d5e1f1"/>
+  <text x="62" y="582" class="title">MVI Add-on</text>
+  <circle cx="72" cy="610" r="8" fill="#bfc8d7"/>
+  <text x="90" y="614" class="label">Disconnected</text>
+  <rect x="62" y="638" width="84" height="26" rx="10" fill="#477ed8"/>
+  <text x="92" y="655" font-size="10" font-weight="750" fill="#fff">Connect</text>
+  <rect x="154" y="638" width="86" height="26" rx="10" fill="#fff" stroke="#d5e1f1"/>
+  <text x="177" y="655" class="tiny">Release</text>
+  <text x="62" y="694" class="sub">VistaScan channel</text>
+  <rect x="62" y="704" width="178" height="20" rx="8" fill="#fff" stroke="#d5e1f1"/>
+
+  <rect x="44" y="748" width="220" height="182" rx="16" fill="#fbfdff" stroke="#d5e1f1"/>
+  <text x="62" y="778" class="title">Acquisition</text>
+  <text x="62" y="808" class="sub">Uses current A/B, velocity, accel</text>
+  <text x="62" y="835" class="sub">Start strategy</text>
+  <text x="62" y="858" class="label">Auto nearest endpoint</text>
+  <text x="62" y="886" class="sub">CSV export after run</text>
+
+  <!-- Main curve area -->
+  <rect x="284" y="552" width="944" height="378" rx="18" fill="url(#curveCard)" stroke="#d5e1f1"/>
+  <text x="304" y="582" class="title">Time-resolved curve</text>
+  <text x="304" y="606" class="sub">Main result view: delay time vs signal</text>
+  <rect x="304" y="632" width="900" height="260" rx="14" fill="#fbfdff" stroke="#d5e1f1"/>
+  <g>
+    <line x1="354" y1="848" x2="1170" y2="848" class="axis"/>
+    <line x1="354" y1="662" x2="354" y2="848" class="axis"/>
+    <line x1="354" y1="800" x2="1170" y2="800" class="grid"/>
+    <line x1="354" y1="752" x2="1170" y2="752" class="grid"/>
+    <line x1="354" y1="704" x2="1170" y2="704" class="grid"/>
+    <line x1="520" y1="662" x2="520" y2="848" class="grid"/>
+    <line x1="686" y1="662" x2="686" y2="848" class="grid"/>
+    <line x1="852" y1="662" x2="852" y2="848" class="grid"/>
+    <line x1="1018" y1="662" x2="1018" y2="848" class="grid"/>
+    <polyline points="354,812 400,770 450,740 510,760 570,700 640,714 710,690 780,760 850,735 930,784 1010,720 1090,706 1170,748" fill="none" stroke="#477ed8" stroke-width="3.2"/>
+    <polyline points="354,836 400,820 450,790 510,798 570,755 640,770 710,742 780,796 850,778 930,805 1010,765 1090,752 1170,785" fill="none" stroke="#ee9b2e" stroke-width="2.4" opacity="0.75"/>
+  </g>
+  <rect x="304" y="908" width="110" height="28" rx="11" fill="#477ed8"/>
+  <text x="334" y="926" font-size="11" font-weight="750" fill="#fff">Acquire</text>
+  <rect x="424" y="908" width="110" height="28" rx="11" fill="#ff5048"/>
+  <text x="466" y="926" font-size="11" font-weight="750" fill="#fff">Stop</text>
+  <rect x="548" y="908" width="112" height="28" rx="11" fill="#fff" stroke="#d5e1f1"/>
+  <text x="576" y="926" class="tiny">0-1 norm</text>
+  <rect x="670" y="908" width="112" height="28" rx="11" fill="#fff" stroke="#d5e1f1"/>
+  <text x="704" y="926" class="tiny">Offset</text>
+  <rect x="792" y="908" width="128" height="28" rx="11" fill="#fff" stroke="#d5e1f1"/>
+  <text x="820" y="926" class="tiny">Export CSV</text>
+
+  <!-- Right compare panel -->
+  <rect x="1248" y="552" width="260" height="378" rx="18" fill="#fbfdff" stroke="#d5e1f1"/>
+  <text x="1268" y="582" class="title">Curve Compare</text>
+  <text x="1268" y="606" class="sub">Overlay recent curves only</text>
+  <g>
+    <line x1="1272" y1="642" x2="1490" y2="642" stroke="#d5e1f1"/>
+    <rect x="1272" y="664" width="14" height="14" rx="4" fill="#477ed8"/>
+    <text x="1298" y="675" class="label">Run 001</text>
+    <text x="1438" y="675" class="tiny">show</text>
+    <rect x="1272" y="696" width="14" height="14" rx="4" fill="#ee9b2e"/>
+    <text x="1298" y="707" class="label">Run 002</text>
+    <text x="1438" y="707" class="tiny">show</text>
+    <rect x="1272" y="728" width="14" height="14" rx="4" fill="#29c276"/>
+    <text x="1298" y="739" class="label">Run 003</text>
+    <text x="1438" y="739" class="tiny">hide</text>
+  </g>
+  <rect x="1268" y="782" width="220" height="74" rx="12" fill="#fff" stroke="#d5e1f1"/>
+  <text x="1284" y="810" class="sub">Current run</text>
+  <rect x="1284" y="826" width="170" height="10" rx="5" fill="#dce6f4"/>
+  <rect x="1284" y="826" width="72" height="10" rx="5" fill="#29c276"/>
+  <text x="1284" y="880" class="sub">Messages: idle / running / stopped</text>
+</svg>

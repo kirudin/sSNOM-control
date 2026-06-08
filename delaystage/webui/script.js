@@ -7,6 +7,9 @@ const inputs = {
   timeZero: document.getElementById("timeZeroInput"),
   umPerPs: document.getElementById("umPerPsInput"),
   delaySign: document.getElementById("delaySignInput"),
+  pumpWavelength: document.getElementById("pumpWavelengthInput"),
+  probeWavelength: document.getElementById("probeWavelengthInput"),
+  presetTimeZero: document.getElementById("presetTimeZeroInput"),
 };
 
 const buttons = {
@@ -25,6 +28,9 @@ const buttons = {
   monitorUnitToggle: document.getElementById("monitorUnitToggle"),
   themeToggle: document.getElementById("themeToggle"),
   clearMessages: document.getElementById("clearMessagesButton"),
+  useCurrentTimeZero: document.getElementById("useCurrentTimeZeroButton"),
+  saveTimeZeroPreset: document.getElementById("saveTimeZeroPresetButton"),
+  contextMove: document.getElementById("contextMoveButton"),
 };
 
 const view = {
@@ -68,6 +74,11 @@ const view = {
   graphXLabels: document.getElementById("graphXLabels"),
   graphArea: document.getElementById("graphArea"),
   graphStroke: document.getElementById("graphStroke"),
+  stageTrack: document.querySelector(".stage-track"),
+  stageContextMenu: document.getElementById("stageContextMenu"),
+  contextPositionText: document.getElementById("contextPositionText"),
+  contextDelayText: document.getElementById("contextDelayText"),
+  timeZeroPresetList: document.getElementById("timeZeroPresetList"),
   messageList: document.getElementById("messageList"),
   leds: {
     servo: document.getElementById("servoLed"),
@@ -80,6 +91,10 @@ const view = {
 };
 
 const API_BASE = "http://127.0.0.1:8765";
+const SETTINGS_STORAGE_KEY = "delaylim-motion-settings-v1";
+const TIME_ZERO_PRESETS_STORAGE_KEY = "delaylim-time-zero-presets-v1";
+const DEVICE_STATE_POLL_INTERVAL_MS = 250;
+const SPECTRUM_PROGRESS_BACKTRACK_TOLERANCE = 0.025;
 
 const LIMIT_MIN = 0;
 const LIMIT_MAX = 100000;
@@ -136,6 +151,13 @@ const state = {
   alarmActive: false,
   darkTheme: false,
   messages: [],
+  timeZeroPresets: [],
+  contextTargetPos: null,
+  schematicAxisKey: "",
+  spectrumPreview: {
+    phase: "idle",
+    lastProgress: null,
+  },
 };
 
 const motionInputElements = [
@@ -319,6 +341,87 @@ function initTheme() {
   applyTheme(savedTheme ? savedTheme === "dark" : Boolean(prefersDark));
 }
 
+function readUiSettings() {
+  return {
+    a: parseNumber(inputs.a?.value, DEFAULT_SETTINGS.a),
+    b: parseNumber(inputs.b?.value, DEFAULT_SETTINGS.b),
+    velocity: parseNumber(inputs.velocity?.value, DEFAULT_SETTINGS.velocity),
+    accel: parseNumber(inputs.accel?.value, DEFAULT_SETTINGS.accel),
+    stepSize: parseNumber(inputs.stepSize?.value, DEFAULT_SETTINGS.stepSize),
+    timeZero: parseNumber(inputs.timeZero?.value, 30000),
+    umPerPs: parseNumber(inputs.umPerPs?.value, 150),
+    delaySign: parseNumber(inputs.delaySign?.value, 1),
+    pumpWavelength: inputs.pumpWavelength?.value || "",
+    probeWavelength: inputs.probeWavelength?.value || "",
+  };
+}
+
+function writeUiSettings(settings) {
+  if (!settings) return;
+  const normalizedMotion = normalizeMotionDraft({
+    a: parseNumber(settings.a, DEFAULT_SETTINGS.a),
+    b: parseNumber(settings.b, DEFAULT_SETTINGS.b),
+    velocity: parseNumber(settings.velocity, DEFAULT_SETTINGS.velocity),
+    accel: parseNumber(settings.accel, DEFAULT_SETTINGS.accel),
+    stepSize: parseNumber(settings.stepSize, DEFAULT_SETTINGS.stepSize),
+  });
+
+  if (inputs.a) inputs.a.value = `${normalizedMotion.a}`;
+  if (inputs.b) inputs.b.value = `${normalizedMotion.b}`;
+  if (inputs.velocity) inputs.velocity.value = `${normalizedMotion.velocity}`;
+  if (inputs.accel) inputs.accel.value = `${normalizedMotion.accel}`;
+  if (inputs.stepSize) inputs.stepSize.value = `${normalizedMotion.stepSize}`;
+  if (inputs.timeZero) inputs.timeZero.value = `${Math.round(parseNumber(settings.timeZero, 30000))}`;
+  if (inputs.umPerPs) inputs.umPerPs.value = `${Math.max(parseNumber(settings.umPerPs, 150), 1)}`;
+  if (inputs.delaySign) inputs.delaySign.value = parseNumber(settings.delaySign, 1) < 0 ? "-1" : "1";
+  if (inputs.pumpWavelength) inputs.pumpWavelength.value = settings.pumpWavelength || "";
+  if (inputs.probeWavelength) inputs.probeWavelength.value = settings.probeWavelength || "";
+  if (inputs.presetTimeZero) inputs.presetTimeZero.value = inputs.timeZero?.value || "";
+
+  state.applied = normalizedMotion;
+}
+
+function persistUiSettings() {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(readUiSettings()));
+  } catch (_error) {
+    // ignore storage failures
+  }
+}
+
+function loadUiSettings() {
+  try {
+    const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (saved) {
+      writeUiSettings(JSON.parse(saved));
+      return;
+    }
+  } catch (_error) {
+    // ignore bad saved settings
+  }
+  writeUiSettings(readUiSettings());
+}
+
+function loadTimeZeroPresets() {
+  try {
+    const saved = localStorage.getItem(TIME_ZERO_PRESETS_STORAGE_KEY);
+    state.timeZeroPresets = saved ? JSON.parse(saved) : [];
+    if (!Array.isArray(state.timeZeroPresets)) {
+      state.timeZeroPresets = [];
+    }
+  } catch (_error) {
+    state.timeZeroPresets = [];
+  }
+}
+
+function persistTimeZeroPresets() {
+  try {
+    localStorage.setItem(TIME_ZERO_PRESETS_STORAGE_KEY, JSON.stringify(state.timeZeroPresets));
+  } catch (_error) {
+    // ignore storage failures
+  }
+}
+
 function setConnectionUi() {
   if (!view.connectionStatusText || !view.connectionDetailText) return;
   const phase = state.connectionPhase;
@@ -413,6 +516,20 @@ async function apiRequest(path, method = "GET", body = null) {
   return payload;
 }
 
+function decodeStatusBits(status) {
+  if (typeof status !== "number") return null;
+  return {
+    servo_on: Boolean(status & (1 << 0)),
+    alarm: Boolean(status & (1 << 1)),
+    stopped: Boolean(status & (1 << 2)),
+    moving: Boolean(status & (1 << 3)),
+    plus_limit: Boolean(status & (1 << 4)),
+    minus_limit: Boolean(status & (1 << 5)),
+    bit6_reserved: Boolean(status & (1 << 6)),
+    initialized: Boolean(status & (1 << 7)),
+  };
+}
+
 function applyApiState(snapshot, options = {}) {
   if (!snapshot) return;
   const liveOnly = Boolean(options.liveOnly);
@@ -464,6 +581,7 @@ function applyApiState(snapshot, options = {}) {
           }
         } else {
           state.currentPos = candidatePos;
+          window.DELAYLIM_CURRENT_POS_UM = candidatePos;
           state.suspiciousMaxPosHits = 0;
           state.suspiciousMinPosHits = 0;
           if (!liveOnly) {
@@ -589,6 +707,86 @@ function renderMessages() {
   view.messageList.innerHTML = state.messages
     .map((msg) => `<div class="message-item ${msg.level || "warn"}"><span>${msg.time}</span><strong>${msg.text}</strong></div>`)
     .join("");
+}
+
+function renderTimeZeroPresets() {
+  if (!view.timeZeroPresetList) return;
+  if (state.timeZeroPresets.length === 0) {
+    view.timeZeroPresetList.innerHTML = `<p class="preset-empty">No saved presets.</p>`;
+    return;
+  }
+
+  view.timeZeroPresetList.innerHTML = state.timeZeroPresets
+    .map((preset) => `
+      <div class="preset-item" data-preset-id="${preset.id}">
+        <div>
+          <strong>${preset.pump || "--"} nm / ${preset.probe || "--"} nm</strong>
+          <span>T0 ${formatCount(preset.timeZero)} um | ${preset.createdAt || ""}</span>
+        </div>
+        <div class="preset-item-actions">
+          <button class="btn secondary" type="button" data-preset-action="apply">apply</button>
+          <button class="btn secondary" type="button" data-preset-action="delete">x</button>
+        </div>
+      </div>
+    `)
+    .join("");
+}
+
+function useCurrentTimeZeroForPreset() {
+  if (!inputs.presetTimeZero) return;
+  inputs.presetTimeZero.value = `${Math.round(parseNumber(inputs.timeZero?.value, 30000))}`;
+}
+
+function saveTimeZeroPreset() {
+  const pump = inputs.pumpWavelength?.value.trim() || "";
+  const probe = inputs.probeWavelength?.value.trim() || "";
+  const timeZero = Math.round(parseNumber(inputs.presetTimeZero?.value, NaN));
+
+  if (!Number.isFinite(timeZero) || timeZero < LIMIT_MIN || timeZero > LIMIT_MAX) {
+    addAlarmMessage(`Time-zero preset must be between ${LIMIT_MIN} and ${LIMIT_MAX}.`, "warn");
+    renderAll();
+    return;
+  }
+
+  state.timeZeroPresets.unshift({
+    id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    pump,
+    probe,
+    timeZero,
+    createdAt: new Date().toLocaleDateString("en-US"),
+  });
+  state.timeZeroPresets = state.timeZeroPresets.slice(0, 12);
+  persistTimeZeroPresets();
+  persistUiSettings();
+  renderAll();
+}
+
+function applyTimeZeroPreset(id) {
+  const preset = state.timeZeroPresets.find((item) => item.id === id);
+  if (!preset) return;
+  if (inputs.timeZero) inputs.timeZero.value = `${preset.timeZero}`;
+  if (inputs.presetTimeZero) inputs.presetTimeZero.value = `${preset.timeZero}`;
+  if (inputs.pumpWavelength) inputs.pumpWavelength.value = preset.pump || "";
+  if (inputs.probeWavelength) inputs.probeWavelength.value = preset.probe || "";
+  persistUiSettings();
+  renderAll();
+}
+
+function deleteTimeZeroPreset(id) {
+  state.timeZeroPresets = state.timeZeroPresets.filter((item) => item.id !== id);
+  persistTimeZeroPresets();
+  renderAll();
+}
+
+function handlePresetListClick(event) {
+  const button = event.target?.closest?.("[data-preset-action]");
+  if (!button) return;
+  const item = button.closest("[data-preset-id]");
+  const id = item?.dataset?.presetId;
+  if (!id) return;
+  const action = button.dataset.presetAction;
+  if (action === "apply") applyTimeZeroPreset(id);
+  if (action === "delete") deleteTimeZeroPreset(id);
 }
 
 function pulseMotion(durationMs = 300) {
@@ -719,11 +917,13 @@ function renderTargetHints() {
   }
 }
 
-function renderSchematic(config) {
+function renderSchematic(config, options = {}) {
+  const full = options.full !== false;
   const aPct = toDisplayPercent(config.a);
   const bPct = toDisplayPercent(config.b);
   const currentPct = toDisplayPercent(state.displayCurrentPos);
-  const timeZeroPct = toDisplayPercent(parseNumber(inputs.timeZero?.value, 30000));
+  const timeZero = parseNumber(inputs.timeZero?.value, 30000);
+  const timeZeroPct = toDisplayPercent(timeZero);
   const leftPct = Math.min(aPct, bPct);
   const widthPct = Math.abs(aPct - bPct);
 
@@ -745,16 +945,71 @@ function renderSchematic(config) {
     `;
   }
 
-  const ticks = Array.from({ length: 7 }, (_, index) => Math.round((100000 * index) / 6));
-  const axisTop = ticks
-    .map((tick) => `<span style="left:${toDisplayPercent(tick)}%">${formatSignedPs(tick)}</span>`)
-    .join("");
-  const axisBottom = ticks
-    .map((tick) => `<span style="left:${toDisplayPercent(tick)}%">${formatCount(tick)}</span>`)
-    .join("");
+  const axisKey = `${timeZero}|${inputs.umPerPs?.value || ""}|${inputs.delaySign?.value || ""}`;
+  if (full || state.schematicAxisKey !== axisKey) {
+    const ticks = Array.from({ length: 7 }, (_, index) => Math.round((100000 * index) / 6));
+    const axisTop = ticks
+      .map((tick) => `<span style="left:${toDisplayPercent(tick)}%">${formatSignedPs(tick)}</span>`)
+      .join("");
+    const axisBottom = ticks
+      .map((tick) => `<span style="left:${toDisplayPercent(tick)}%">${formatCount(tick)}</span>`)
+      .join("");
 
-  if (view.stageAxisTop) view.stageAxisTop.innerHTML = axisTop;
-  if (view.stageAxisBottom) view.stageAxisBottom.innerHTML = axisBottom;
+    if (view.stageAxisTop) view.stageAxisTop.innerHTML = axisTop;
+    if (view.stageAxisBottom) view.stageAxisBottom.innerHTML = axisBottom;
+    state.schematicAxisKey = axisKey;
+  }
+}
+
+function posFromStageClientX(clientX) {
+  const rect = view.stageTrack?.getBoundingClientRect();
+  if (!rect || rect.width <= 0) return null;
+  const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
+  const displayPos = DISPLAY_MIN + (ratio * (DISPLAY_MAX - DISPLAY_MIN));
+  return clamp(Math.round(displayPos), LIMIT_MIN, LIMIT_MAX);
+}
+
+function hideStageContextMenu() {
+  if (view.stageContextMenu) {
+    view.stageContextMenu.hidden = true;
+  }
+  state.contextTargetPos = null;
+}
+
+function showStageContextMenu(event) {
+  if (!view.stageTrack || !view.stageContextMenu) return;
+  event.preventDefault();
+  const targetPos = posFromStageClientX(event.clientX);
+  if (targetPos === null) return;
+  state.contextTargetPos = targetPos;
+
+  if (view.contextPositionText) {
+    view.contextPositionText.textContent = `Position ${formatCount(targetPos)} um`;
+  }
+  if (view.contextDelayText) {
+    view.contextDelayText.textContent = `Delay ${formatSignedPs(targetPos)}`;
+  }
+
+  const menuHost = view.stageContextMenu.offsetParent || view.stageContextMenu.parentElement;
+  const hostRect = menuHost?.getBoundingClientRect();
+  if (!hostRect || hostRect.width <= 0 || hostRect.height <= 0) return;
+
+  view.stageContextMenu.style.visibility = "hidden";
+  view.stageContextMenu.hidden = false;
+  const menuWidth = view.stageContextMenu.offsetWidth || 170;
+  const menuHeight = view.stageContextMenu.offsetHeight || 112;
+  const left = clamp(event.clientX - hostRect.left + 8, 8, hostRect.width - menuWidth - 8);
+  const top = clamp(event.clientY - hostRect.top + 8, 8, hostRect.height - menuHeight - 8);
+  view.stageContextMenu.style.left = `${left}px`;
+  view.stageContextMenu.style.top = `${top}px`;
+  view.stageContextMenu.style.visibility = "";
+}
+
+function moveToContextTarget() {
+  if (state.contextTargetPos === null) return;
+  const target = state.contextTargetPos;
+  hideStageContextMenu();
+  moveAbsolute(target);
 }
 
 function renderMonitor(config, profile) {
@@ -907,14 +1162,14 @@ function renderAll(options = {}) {
   const config = state.applied;
   const profile = getProfile(config);
   setConnectionUi();
-  renderUnits();
-  renderSchematic(config);
+  if (full) renderUnits();
+  renderSchematic(config, { full });
   renderMonitor(config, profile);
   if (full) {
     renderTargetHints();
-    renderGraph(profile);
+    renderTimeZeroPresets();
+    renderMessages();
   }
-  renderMessages();
   updateControlLocks();
   updateLeds();
 }
@@ -930,6 +1185,7 @@ function applyInputs() {
   const snapshot = normalizeMotionDraft(draft);
   if (!state.apiReady || !state.connected) {
     state.applied = snapshot;
+    persistUiSettings();
     state.stopUntil = 0;
     if (buttons.repeat?.checked) {
       startRepeatLoop();
@@ -947,6 +1203,7 @@ function applyInputs() {
   })
     .then((payload) => {
       applyApiState(payload.state, { updateMotionState: true, preserveCurrentPos: true });
+      persistUiSettings();
       renderAll();
     })
     .catch((error) => {
@@ -1079,7 +1336,7 @@ async function startHoming() {
 }
 
 async function pollDeviceState() {
-  if (!state.apiReady || state.pollingInFlight) return;
+  if (!state.apiReady || state.pollingInFlight || window.DELAYLIM_SPECTRUM_BUSY) return;
   state.pollingInFlight = true;
   try {
     const payload = await apiRequest("/state?full=0");
@@ -1144,6 +1401,7 @@ buttons.setDefault?.addEventListener("click", () => {
   inputs.velocity.value = `${DEFAULT_SETTINGS.velocity}`;
   inputs.accel.value = `${DEFAULT_SETTINGS.accel}`;
   inputs.stepSize.value = `${DEFAULT_SETTINGS.stepSize}`;
+  persistUiSettings();
   if (state.apiReady && state.connected) {
     applyInputs();
   } else {
@@ -1156,36 +1414,129 @@ buttons.setDefault?.addEventListener("click", () => {
 buttons.clearMessages?.addEventListener("click", clearMessagesAndAlarm);
 buttons.monitorUnitToggle?.addEventListener("change", renderAll);
 buttons.themeToggle?.addEventListener("change", (event) => applyTheme(Boolean(event.target?.checked)));
-inputs.a?.addEventListener("input", renderTargetHints);
-inputs.a?.addEventListener("change", renderTargetHints);
-inputs.b?.addEventListener("input", renderTargetHints);
-inputs.b?.addEventListener("change", renderTargetHints);
+buttons.useCurrentTimeZero?.addEventListener("click", useCurrentTimeZeroForPreset);
+buttons.saveTimeZeroPreset?.addEventListener("click", saveTimeZeroPreset);
+buttons.contextMove?.addEventListener("click", moveToContextTarget);
+view.timeZeroPresetList?.addEventListener("click", handlePresetListClick);
+view.stageTrack?.addEventListener("contextmenu", showStageContextMenu);
+document.addEventListener("click", (event) => {
+  if (!view.stageContextMenu || view.stageContextMenu.hidden) return;
+  if (view.stageContextMenu.contains(event.target)) return;
+  hideStageContextMenu();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideStageContextMenu();
+});
+inputs.a?.addEventListener("input", () => {
+  renderTargetHints();
+  persistUiSettings();
+});
+inputs.a?.addEventListener("change", () => {
+  renderTargetHints();
+  persistUiSettings();
+});
+inputs.b?.addEventListener("input", () => {
+  renderTargetHints();
+  persistUiSettings();
+});
+inputs.b?.addEventListener("change", () => {
+  renderTargetHints();
+  persistUiSettings();
+});
 inputs.stepSize?.addEventListener("input", () => {
   state.applied.stepSize = Math.max(parseNumber(inputs.stepSize?.value, state.applied.stepSize), 1);
   renderTargetHints();
+  persistUiSettings();
 });
 inputs.stepSize?.addEventListener("change", () => {
   state.applied.stepSize = Math.max(parseNumber(inputs.stepSize?.value, state.applied.stepSize), 1);
   renderTargetHints();
+  persistUiSettings();
 });
 
 [inputs.a, inputs.b, inputs.velocity, inputs.accel, inputs.stepSize].forEach((element) => {
   element?.addEventListener("input", () => {
     element.classList.remove("input-invalid");
     element.removeAttribute("aria-invalid");
+    persistUiSettings();
   });
 });
 
 [inputs.timeZero, inputs.umPerPs, inputs.delaySign].forEach((element) => {
-  element?.addEventListener("input", renderAll);
-  element?.addEventListener("change", renderAll);
+  element?.addEventListener("input", () => {
+    persistUiSettings();
+    renderAll();
+  });
+  element?.addEventListener("change", () => {
+    persistUiSettings();
+    renderAll();
+  });
+});
+
+[inputs.pumpWavelength, inputs.probeWavelength, inputs.presetTimeZero].forEach((element) => {
+  element?.addEventListener("input", persistUiSettings);
+  element?.addEventListener("change", persistUiSettings);
 });
 
 window.addEventListener("resize", renderAll);
 
+function getSpectrumPreviewPosition(acquisition) {
+  const rawPos = Number(acquisition?.pos);
+  if (!Number.isFinite(rawPos)) return null;
+
+  const phase = String(acquisition?.phase || "");
+  if (phase !== "sweeping") {
+    state.spectrumPreview.phase = phase;
+    state.spectrumPreview.lastProgress = null;
+    return rawPos;
+  }
+
+  const start = Number(acquisition.start);
+  const end = Number(acquisition.end);
+  const rawProgress = Number(acquisition.progress);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(rawProgress)) {
+    return rawPos;
+  }
+
+  let progress = clamp(rawProgress, 0, 1);
+  const last = state.spectrumPreview.lastProgress;
+  if (
+    state.spectrumPreview.phase === "sweeping" &&
+    Number.isFinite(last) &&
+    progress < last - SPECTRUM_PROGRESS_BACKTRACK_TOLERANCE
+  ) {
+    progress = last;
+  }
+
+  state.spectrumPreview.phase = phase;
+  state.spectrumPreview.lastProgress = progress;
+  return start + ((end - start) * progress);
+}
+
+window.DELAYLIM_APPLY_SPECTRUM_STATUS = (acquisition) => {
+  const previewPos = getSpectrumPreviewPosition(acquisition);
+  if (!Number.isFinite(previewPos)) return;
+  applyApiState(
+    {
+      connected: state.connected,
+      port: state.connectionPort,
+      data: {
+        pos: previewPos,
+        status: acquisition.status,
+      },
+      status_bits: decodeStatusBits(acquisition.status) || state.statusBits,
+      metrics: {},
+    },
+    { liveOnly: true },
+  );
+  renderAll({ full: false });
+};
+
 initTheme();
+loadUiSettings();
+loadTimeZeroPresets();
 initBackend();
 // Keep the UI responsive without overwhelming the serial bridge.
-setInterval(pollDeviceState, 80);
+setInterval(pollDeviceState, DEVICE_STATE_POLL_INTERVAL_MS);
 state.versionMetricTimer = setInterval(renderVersionMetrics, 3000);
 renderAll();

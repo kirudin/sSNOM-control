@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7fbff"/>
+      <stop offset="0.55" stop-color="#edf4fc"/>
+      <stop offset="1" stop-color="#e7eff8"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f5f9ff"/>
+    </linearGradient>
+    <linearGradient id="addon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eef7ff"/>
+      <stop offset="1" stop-color="#fff8ed"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="18" flood-color="#8ea6c7" flood-opacity="0.24"/>
+    </filter>
+    <style>
+      text { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; fill: #1f2a44; }
+      .title { font-size: 17px; font-weight: 700; }
+      .small { font-size: 11px; fill: #6b7d9b; }
+      .tiny { font-size: 9px; fill: #7890b6; }
+      .label { font-size: 13px; font-weight: 650; fill: #31415f; }
+      .muted { fill: #7485a4; font-weight: 500; }
+      .blue { fill: #477ed8; }
+      .orange { fill: #e89429; }
+      .green { fill: #2fbf7a; }
+      .red { fill: #ff5148; }
+      .stroke { stroke: #d6e2f1; stroke-width: 1.2; }
+      .dash { stroke-dasharray: 6 7; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" rx="18" fill="url(#bg)"/>
+
+  <text x="24" y="34" class="small">Current Delay Stage Control layout preserved</text>
+
+  <!-- Existing top layout -->
+  <g opacity="0.98">
+    <rect x="24" y="50" width="220" height="150" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="40" y="80" class="title">Version</text>
+    <text x="40" y="108" class="small">App / device / developer</text>
+    <text x="40" y="135" class="label">v2.0 delaylim</text>
+    <text x="40" y="158" class="small">API RTT / device poll</text>
+
+    <rect x="24" y="218" width="220" height="130" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="40" y="248" class="title">Connection</text>
+    <circle cx="52" cy="280" r="9" fill="#2fcf78"/>
+    <text x="68" y="285" class="label">COM2 connected</text>
+    <rect x="40" y="306" width="80" height="22" rx="10" fill="#d9e8fb"/>
+    <text x="61" y="321" class="tiny">Connect</text>
+    <rect x="130" y="306" width="90" height="22" rx="10" fill="#f6f9fd" stroke="#d6e2f1"/>
+    <text x="155" y="321" class="tiny">Disconnect</text>
+
+    <rect x="24" y="364" width="220" height="74" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <rect x="40" y="392" width="188" height="30" rx="10" fill="#477ed8"/>
+    <text x="106" y="412" font-size="13" font-weight="700" fill="#fff">Homing</text>
+
+    <rect x="24" y="454" width="220" height="76" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="40" y="482" class="title">Time zero</text>
+    <text x="40" y="508" class="small">5009 um / 150 ps / +1</text>
+
+    <rect x="24" y="546" width="220" height="78" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="40" y="576" class="title">Units</text>
+    <text x="40" y="603" class="small">Abs / T0 converted values</text>
+
+    <rect x="260" y="50" width="1040" height="150" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="280" y="80" class="title">Stage Schematic</text>
+    <rect x="280" y="102" width="1000" height="78" rx="14" fill="#edf5ff" stroke="#c9dbf3"/>
+    <line x1="305" y1="162" x2="1255" y2="162" stroke="#c7d9ef" stroke-width="2"/>
+    <line x1="772" y1="112" x2="772" y2="178" stroke="#37b871" stroke-width="2"/>
+    <circle cx="745" cy="125" r="14" fill="#e95b58"/>
+    <text x="737" y="130" font-size="10" font-weight="700" fill="#fff">T0</text>
+    <circle cx="730" cy="132" r="16" fill="#477ed8"/>
+    <text x="724" y="137" font-size="11" font-weight="700" fill="#fff">A</text>
+    <circle cx="784" cy="132" r="16" fill="#477ed8"/>
+    <text x="778" y="137" font-size="11" font-weight="700" fill="#fff">B</text>
+
+    <rect x="260" y="218" width="1040" height="160" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="280" y="250" class="title">Motion control</text>
+    <text x="280" y="278" class="small">A / B target, velocity, accel time, step, Go to T0</text>
+    <g>
+      <rect x="280" y="296" width="150" height="28" rx="8" fill="#fff" stroke="#b8c9e5"/>
+      <rect x="445" y="296" width="150" height="28" rx="8" fill="#fff" stroke="#b8c9e5"/>
+      <rect x="610" y="296" width="150" height="28" rx="8" fill="#fff" stroke="#b8c9e5"/>
+      <rect x="775" y="296" width="150" height="28" rx="8" fill="#fff" stroke="#b8c9e5"/>
+      <rect x="940" y="296" width="150" height="28" rx="8" fill="#fff" stroke="#b8c9e5"/>
+      <rect x="1105" y="296" width="170" height="28" rx="8" fill="#f1a33b"/>
+      <text x="1148" y="315" font-size="12" font-weight="700" fill="#fff">Go to T0</text>
+    </g>
+    <g>
+      <rect x="280" y="336" width="150" height="28" rx="8" fill="#fff" stroke="#d6e2f1"/>
+      <rect x="445" y="336" width="150" height="28" rx="8" fill="#fff" stroke="#d6e2f1"/>
+      <rect x="610" y="336" width="150" height="28" rx="8" fill="#477ed8"/>
+      <rect x="775" y="336" width="150" height="28" rx="8" fill="#ff5148"/>
+      <rect x="940" y="336" width="150" height="28" rx="8" fill="#fff" stroke="#d6e2f1"/>
+      <rect x="1105" y="336" width="170" height="28" rx="8" fill="#fff" stroke="#d6e2f1"/>
+    </g>
+
+    <rect x="260" y="396" width="1040" height="165" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="280" y="426" class="title">Parameter Monitor</text>
+    <rect x="280" y="450" width="290" height="42" rx="10" fill="#fbfdff" stroke="#d6e2f1"/>
+    <rect x="585" y="450" width="290" height="42" rx="10" fill="#fbfdff" stroke="#d6e2f1"/>
+    <rect x="890" y="450" width="250" height="42" rx="10" fill="#fbfdff" stroke="#d6e2f1"/>
+    <rect x="280" y="506" width="290" height="42" rx="10" fill="#fbfdff" stroke="#d6e2f1"/>
+    <rect x="585" y="506" width="290" height="42" rx="10" fill="#fbfdff" stroke="#d6e2f1"/>
+    <rect x="890" y="506" width="250" height="42" rx="10" fill="#fbfdff" stroke="#d6e2f1"/>
+    <line x1="1160" y1="420" x2="1160" y2="548" stroke="#c6d7ec"/>
+    <text x="1180" y="426" class="small">Status Bits</text>
+    <rect x="1180" y="450" width="16" height="44" rx="5" fill="#2fcf78"/>
+    <rect x="1238" y="450" width="16" height="44" rx="5" fill="#ff5148"/>
+    <rect x="1296" y="450" width="16" height="44" rx="5" fill="#bcc8d8"/>
+
+    <rect x="1320" y="50" width="220" height="328" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="1336" y="80" class="title">Time-speed graph</text>
+    <rect x="1355" y="128" width="150" height="220" fill="#f8fbff" stroke="#477ed8"/>
+    <polyline points="1375,318 1405,174 1485,174 1500,318" fill="none" stroke="#477ed8" stroke-width="4"/>
+
+    <rect x="1320" y="396" width="220" height="165" rx="16" fill="url(#card)" filter="url(#shadow)"/>
+    <text x="1336" y="426" class="title">Messages</text>
+    <text x="1336" y="456" class="small">No active alarms.</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="24" y1="650" x2="1540" y2="650" stroke="#b8c9e5" stroke-width="1.5" stroke-dasharray="7 8"/>
+  <text x="24" y="678" class="small">New add-on area below: no change to the existing delay-stage control grid</text>
+
+  <!-- Add-on workspace -->
+  <rect x="24" y="700" width="1516" height="270" rx="20" fill="url(#addon)" stroke="#cdddf0" filter="url(#shadow)"/>
+  <text x="44" y="735" class="title">MVI Add-on Workspace</text>
+  <text x="230" y="735" class="small">Time-resolved spectrum / Hyperspectral mapping embedded under Delay Stage Control</text>
+
+  <rect x="44" y="758" width="265" height="192" rx="16" fill="#ffffff" opacity="0.86" stroke="#d6e2f1"/>
+  <text x="62" y="788" class="title">VistaScan Link</text>
+  <circle cx="74" cy="816" r="8" fill="#bcc8d8"/>
+  <text x="90" y="821" class="label">MVI connection state</text>
+  <text x="62" y="848" class="small">Scan mode / resolution / line state</text>
+  <rect x="62" y="866" width="102" height="24" rx="10" fill="#477ed8"/>
+  <text x="91" y="882" font-size="11" font-weight="700" fill="#fff">Arm</text>
+  <rect x="174" y="866" width="102" height="24" rx="10" fill="#fff" stroke="#d6e2f1"/>
+  <text x="204" y="882" class="tiny">Stop</text>
+  <text x="62" y="918" class="small">Pixel index / FWD / BWD monitor</text>
+
+  <rect x="330" y="758" width="870" height="192" rx="16" fill="#ffffff" opacity="0.90" stroke="#d6e2f1"/>
+  <text x="350" y="788" class="title">Acquisition Control</text>
+  <rect x="350" y="806" width="145" height="24" rx="12" fill="#dfeeff"/>
+  <text x="374" y="822" class="tiny blue">Time spectrum</text>
+  <rect x="505" y="806" width="165" height="24" rx="12" fill="#fff" stroke="#d6e2f1"/>
+  <text x="535" y="822" class="tiny">Hyperspectral map</text>
+  <rect x="350" y="846" width="380" height="84" rx="12" fill="#f7fbff" stroke="#d6e2f1"/>
+  <text x="370" y="872" class="label">Delay sweep controls</text>
+  <text x="370" y="895" class="small">start / end / points / dwell / selected signal</text>
+  <line x1="760" y1="808" x2="760" y2="930" stroke="#d6e2f1"/>
+  <rect x="790" y="808" width="360" height="122" rx="12" fill="#f7fbff" stroke="#d6e2f1"/>
+  <text x="810" y="834" class="label">Live preview</text>
+  <polyline points="820,900 850,878 890,895 930,850 970,870 1010,840 1060,880 1120,858" fill="none" stroke="#477ed8" stroke-width="3"/>
+  <text x="810" y="916" class="tiny">spectrum trace or image line preview</text>
+
+  <rect x="1220" y="758" width="300" height="192" rx="16" fill="#ffffff" opacity="0.86" stroke="#d6e2f1"/>
+  <text x="1238" y="788" class="title">Progress / Save</text>
+  <text x="1238" y="820" class="small">Current run progress</text>
+  <rect x="1238" y="836" width="250" height="12" rx="6" fill="#dfe7f2"/>
+  <rect x="1238" y="836" width="92" height="12" rx="6" fill="#2fbf7a"/>
+  <text x="1238" y="874" class="small">Export CSV / image stack / metadata</text>
+  <rect x="1238" y="894" width="112" height="26" rx="10" fill="#f1a33b"/>
+  <text x="1266" y="912" font-size="11" font-weight="700" fill="#fff">Save</text>
+  <rect x="1360" y="894" width="128" height="26" rx="10" fill="#fff" stroke="#d6e2f1"/>
+  <text x="1387" y="912" class="tiny">Clear log</text>
+</svg>
