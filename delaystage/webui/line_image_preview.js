@@ -1,177 +1,135 @@
 (() => {
-  const openFolder = document.getElementById("lineOpenFolder");
-  const input = document.getElementById("lineFolderInput");
-  const scanSelect = document.getElementById("lineScanFile");
+  const apiBase = window.DELAYLIM_API_BASE || "http://127.0.0.1:8765";
+  const tab = document.getElementById("lineSpectrumTab");
+  const refresh = document.getElementById("lineRefreshScan");
+  const filename = document.getElementById("lineScanFile");
   const channelSelect = document.getElementById("lineImageChannel");
   const status = document.getElementById("lineImageStatus");
   const preview = document.getElementById("lineImagePreview");
   const canvas = document.getElementById("lineImageCanvas");
-  const utf8 = new TextDecoder();
-  const legacy = new TextDecoder("windows-1252");
-  let scans = [];
+  const scannerXY = document.getElementById("lineScannerXY");
+  const colors = [[13, 27, 48], [72, 111, 153], [221, 140, 69], [255, 239, 188]];
+  let scan = null;
   let imageRequest = 0;
 
-  function filePath(file) {
-    return file.webkitRelativePath || file.name;
+  async function requestScan(query = "") {
+    const response = await fetch(`${apiBase}/spectrum/line_scan${query}`, { cache: "no-store" });
+    const payload = await response.json();
+    if (response.status === 404 && !query) {
+      throw new Error("Restart Delay Stage to enable the latest scan API.");
+    }
+    if (!response.ok || !payload.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    return payload;
   }
 
-  function fileDirectory(file) {
-    const path = filePath(file);
-    return path.slice(0, path.lastIndexOf("/") + 1);
+  function scannerPosition(geometry, u, v) {
+    return window.PlanGeometry.scannerPosition(geometry, u, v);
   }
 
-  function readNumber(raw, fallback) {
-    if (!raw) return fallback;
-    const value = Number(raw.split(";", 1)[0].trim());
-    return Number.isFinite(value) ? value : fallback;
-  }
+  function drawChannel(pixels, scan, channel) {
+    const bytes = Uint8Array.from(atob(pixels), (char) => char.charCodeAt(0));
+    const data = new DataView(bytes.buffer);
+    const count = scan.width * scan.height;
+    if (data.byteLength !== count * 4) throw new Error("Raster size differs from the scan header.");
+    const valueAt = (i) => data.getInt32(i * 4, true) * channel.scale + channel.offset;
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const value = valueAt(i);
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    const span = max - min;
+    if (!Number.isFinite(span)) throw new Error("Invalid channel scale or offset.");
 
-  async function readScan(header, images) {
-    const data = await header.arrayBuffer();
-    let text = utf8.decode(data);
-    if (text.includes("\uFFFD")) text = legacy.decode(data);
-
-    const fields = new Map();
-    const descriptions = [];
-    let descriptor = null;
-    for (const raw of text.split(/\r?\n/)) {
-      const line = raw.trim();
-      if (line === "FileDescBegin") {
-        descriptor = new Map();
-      } else if (line === "FileDescEnd" && descriptor) {
-        descriptions.push(descriptor);
-        descriptor = null;
-      } else if (!line.startsWith(";")) {
-        const colon = line.indexOf(":");
-        if (colon >= 0) {
-          (descriptor || fields).set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
-        }
+    canvas.width = scan.width;
+    canvas.height = scan.height;
+    canvas.style.setProperty("--scan-aspect", scan.width / scan.height);
+    canvas.setAttribute("aria-label", `${channel.label} preview, ${scan.width} by ${scan.height} pixels`);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas is unavailable.");
+    const frame = ctx.createImageData(scan.width, scan.height);
+    for (let i = 0; i < count; i += 1) {
+      const colorIndex = span ? 3 * ((valueAt(i) - min) / span) : 1.5;
+      const segment = Math.min(2, Math.floor(colorIndex));
+      for (let rgb = 0; rgb < 3; rgb += 1) {
+        const start = colors[segment][rgb];
+        const end = colors[segment + 1][rgb];
+        frame.data[4 * i + rgb] = start + (end - start) * (colorIndex - segment);
       }
+      frame.data[4 * i + 3] = 255;
     }
-
-    const width = readNumber(fields.get("xpixel"), 0);
-    const height = readNumber(fields.get("ypixel"), 0);
-    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return null;
-    const channels = [];
-    for (const desc of descriptions) {
-      const name = (desc.get("filename") || "").split(/[\\/]/).pop();
-      const file = images.get((fileDirectory(header) + name).toLowerCase());
-      if (!file || file.size !== width * height * 4) continue;
-      const caption = desc.get("caption") || file.name;
-      channels.push({
-        file,
-        label: caption.replace(/\s*(Fwd|Bwd)$/i, (_, dir) => ` ${dir.toUpperCase()}`),
-        scale: readNumber(desc.get("scale"), 1),
-        offset: readNumber(desc.get("offset"), 0),
-        unit: desc.get("physunit") || "",
-      });
-    }
-    return channels.length ? { header, width, height, channels } : null;
-  }
-
-  function setOptions(select, labels, emptyLabel) {
-    const options = labels.map((label, index) => new Option(label, String(index)));
-    select.replaceChildren(...(options.length ? options : [new Option(emptyLabel, "")]));
-    select.disabled = options.length === 0;
+    ctx.putImageData(frame, 0, 0);
   }
 
   async function renderChannel() {
+    preview.dispatchEvent(new Event("plan-image-loading"));
     const request = ++imageRequest;
-    const scan = scans[scanSelect.value];
     const channel = scan?.channels[channelSelect.value];
     preview.hidden = true;
+    scannerXY.textContent = "";
     if (!channel) return;
     status.textContent = `Reading ${channel.label}...`;
+    const params = new URLSearchParams({ id: scan.id, channel: channelSelect.value });
     try {
-      const data = new DataView(await channel.file.arrayBuffer());
+      const payload = await requestScan(`?${params}`);
       if (request !== imageRequest) return;
-      const count = scan.width * scan.height;
-      if (data.byteLength !== count * 4) throw new Error("Raster size differs from the scan header.");
-      const valueAt = (i) => data.getInt32(i * 4, true) * channel.scale + channel.offset;
-      let min = Infinity;
-      let max = -Infinity;
-      for (let i = 0; i < count; i += 1) {
-        const value = valueAt(i);
-        min = Math.min(min, value);
-        max = Math.max(max, value);
-      }
-      if (!Number.isFinite(max - min)) throw new Error("Invalid channel scale or offset.");
-
-      canvas.width = scan.width;
-      canvas.height = scan.height;
-      canvas.style.setProperty("--scan-aspect", scan.width / scan.height);
-      canvas.setAttribute("aria-label", `${channel.label} preview, ${scan.width} by ${scan.height} pixels`);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("Canvas is unavailable.");
-      const frame = ctx.createImageData(scan.width, scan.height);
-      const colors = [[13, 27, 48], [72, 111, 153], [221, 140, 69], [255, 239, 188]];
-      const span = max - min;
-      for (let i = 0; i < count; i += 1) {
-        const colorIndex = span ? 3 * (valueAt(i) - min) / span : 1.5;
-        const segment = Math.min(2, Math.floor(colorIndex));
-        for (let rgb = 0; rgb < 3; rgb += 1) {
-          const start = colors[segment][rgb];
-          const end = colors[segment + 1][rgb];
-          frame.data[4 * i + rgb] = start + (end - start) * (colorIndex - segment);
-        }
-        frame.data[4 * i + 3] = 255;
-      }
-      ctx.putImageData(frame, 0, 0);
+      drawChannel(payload.pixels_base64, scan, channel);
       preview.hidden = false;
-      status.textContent = `${scan.width} x ${scan.height} px${channel.unit ? ` | ${channel.unit}` : ""}`;
+      preview.dispatchEvent(new CustomEvent("plan-image-ready", { detail: scan }));
+      const geometry = scan.geometry ? `${scan.geometry.x_range_um.toFixed(3)} \u00d7 ${scan.geometry.y_range_um.toFixed(3)} \u00b5m | ${scan.geometry.angle_deg}\u00b0` : "Scanner coordinates unavailable";
+      status.textContent = `${scan.width} x ${scan.height} px | ${geometry}`;
     } catch (error) {
       if (request === imageRequest) status.textContent = `Unable to read image: ${error.message}`;
     }
   }
 
-  function selectScan() {
-    const channels = scans[scanSelect.value]?.channels || [];
-    setOptions(channelSelect, channels.map((channel) => channel.label), "No channel loaded");
-    const topo = channels.findIndex((channel) => /^topography(?: fwd)?$/i.test(channel.label));
-    if (topo >= 0) channelSelect.value = String(topo);
-    return renderChannel();
-  }
-
-  async function readFolder(files) {
+  async function refreshScan() {
+    if (refresh.disabled) return;
+    if (!preview.dispatchEvent(new Event("plan-before-refresh", { cancelable: true }))) return;
+    preview.dispatchEvent(new Event("plan-image-loading"));
+    const previousLabel = scan?.channels[channelSelect.value]?.label;
     ++imageRequest;
+    scan = null;
+    refresh.disabled = true;
+    filename.textContent = "No scan loaded";
+    channelSelect.disabled = true;
+    channelSelect.replaceChildren(new Option("No channel loaded", ""));
     preview.hidden = true;
-    scans = [];
-    setOptions(scanSelect, [], "No scan loaded");
-    setOptions(channelSelect, [], "No channel loaded");
-    openFolder.disabled = true;
-    status.textContent = "Finding saved images...";
+    status.textContent = "Finding VistaScan's latest saved scan...";
     try {
-      const images = new Map();
-      for (const file of files) {
-        if (/\.int$/i.test(file.name)) images.set(filePath(file).toLowerCase(), file);
-      }
-      const folders = new Set([...images.values()].map((file) => fileDirectory(file)));
-      const headers = files.filter((file) => /\.txt$/i.test(file.name) &&
-        !/_delaylim_spectrum/i.test(file.name) && folders.has(fileDirectory(file)));
-      for (const header of headers) {
-        const scan = await readScan(header, images);
-        if (scan) scans.push(scan);
-      }
-      if (!scans.length) {
-        status.textContent = "No matching VistaScan .txt headers and .int images found.";
-        return;
-      }
-      scans.sort((a, b) => b.header.lastModified - a.header.lastModified || filePath(a.header).localeCompare(filePath(b.header)));
-      setOptions(scanSelect, scans.map((scan) => filePath(scan.header)), "No scan loaded");
-      await selectScan();
+      scan = (await requestScan()).scan;
+      filename.textContent = scan.filename;
+      channelSelect.replaceChildren(...scan.channels.map((channel, i) => new Option(channel.label, i)));
+      const previous = scan.channels.findIndex((channel) => channel.label === previousLabel);
+      const topo = scan.channels.findIndex((channel) => /^topography(?: fwd)?$/i.test(channel.label));
+      channelSelect.value = String(previous >= 0 ? previous : Math.max(0, topo));
+      channelSelect.disabled = false;
+      await renderChannel();
     } catch (error) {
-      status.textContent = `Unable to read folder: ${error.message}`;
+      status.textContent = error.message === "MVI add-on is not connected."
+        ? "Connect the MVI add-on in Spectrum, then open Map / Plan."
+        : `Unable to load latest scan: ${error.message}`;
     } finally {
-      openFolder.disabled = false;
+      refresh.disabled = false;
     }
   }
 
-  openFolder.addEventListener("click", () => input.click());
-  input.addEventListener("change", () => {
-    const files = Array.from(input.files);
-    input.value = "";
-    if (files.length) void readFolder(files);
+  function showScannerPosition(event) {
+    if (preview.hidden || !scan?.geometry) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const u = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const v = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
+    const { x, y } = scannerPosition(scan.geometry, u, v);
+    scannerXY.textContent = `Scanner X ${x.toFixed(3)} \u00b5m | Y ${y.toFixed(3)} \u00b5m`;
+  }
+
+  tab.addEventListener("line-spectrum-opened", () => {
+    if (!scan) refreshScan();
   });
-  scanSelect.addEventListener("change", selectScan);
+  refresh.addEventListener("click", refreshScan);
   channelSelect.addEventListener("change", renderChannel);
+  canvas.addEventListener("pointermove", showScannerPosition);
+  canvas.addEventListener("pointerleave", () => { scannerXY.textContent = ""; });
 })();

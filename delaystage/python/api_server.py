@@ -1,3 +1,4 @@
+import base64
 import json
 import importlib.util
 import math
@@ -15,6 +16,10 @@ from urllib.parse import parse_qs, urlparse
 import serial
 from serial.tools import list_ports
 
+from line_scan import read_channel, read_saved_scan
+from measurement_safety import BoundedRead, ScanInterlock, SafetyError, stage_status_safe, validate_plan
+from xy_motion import XYMotion
+from plan_acquisition import PlanAcquisition
 from limotion_controller import (
     LimotionCommunicationError,
     LimotionConfig,
@@ -382,6 +387,12 @@ class SpectrumAddonState:
         self.last_error = None
         self.acquiring = False
         self.stop_requested = False
+        self.stop_unconfirmed = False
+        self.vista_read = BoundedRead(timeout_s=1.0)
+        self.sampling_estimate = None
+        self.scan_interlock = ScanInterlock(lambda: self.vista_read.call(lambda: self._require_vistascan().IsScannerScanning()), timeout_s=1.1)
+        self.xy = XYMotion(self)
+        self.plan = PlanAcquisition(self)
         self.status = {
             "acquiring": False,
             "phase": "idle",
@@ -450,8 +461,9 @@ class SpectrumAddonState:
 
     def _get_save_context_unlocked(self) -> dict:
         vistascan = self._require_vistascan()
-        save_dir = Path(str(vistascan.GetSaveDirectory())).expanduser()
-        recent_filename = str(vistascan.GetMostRecentSaveFilename() or "").strip()
+        directory, filename = self.vista_read.call(lambda: (vistascan.GetSaveDirectory(), vistascan.GetMostRecentSaveFilename()))
+        save_dir = Path(str(directory)).expanduser()
+        recent_filename = str(filename or "").strip()
         if not save_dir.exists():
             raise RuntimeError(f"VistaScan save directory does not exist: {save_dir}")
         base = self._safe_stem(Path(recent_filename).name or recent_filename)
@@ -472,6 +484,8 @@ class SpectrumAddonState:
 
     def get_save_context(self) -> dict:
         with self.lock:
+            if self.plan.running:
+                raise SafetyError("Plan acquisition is running. Save context is pinned until completion.")
             context = self._get_save_context_unlocked()
             next_path = self._next_spectrum_path(context)
             return {
@@ -479,6 +493,29 @@ class SpectrumAddonState:
                 "next_filename": next_path.name,
                 "next_path": str(next_path),
             }
+
+    def open_data_folder(self, scope: str) -> dict:
+        if scope not in ("current", "plan"):
+            raise ValueError("Unknown data folder scope.")
+        with self.lock:
+            directory = self.plan.status.get("output_dir") if scope == "plan" else None
+            if not directory:
+                if self.plan.running or self.acquiring or self.xy.running:
+                    raise SafetyError("Save folder is not available yet. Wait for preparation to finish.")
+                directory = self._get_save_context_unlocked()["save_dir"]
+            folder = Path(directory).resolve()
+            if not folder.is_dir():
+                raise ValueError("Data folder no longer exists.")
+        # Only server-owned save paths are accepted, never a client-supplied path.
+        os.startfile(str(folder), "explore")
+        return {"path": str(folder)}
+
+    def get_line_scan(self) -> dict:
+        with self.lock:
+            if self.acquiring or self.xy.running:
+                raise RuntimeError("Wait for the current spectrum acquisition to finish.")
+            context = self._get_save_context_unlocked()
+        return read_saved_scan(context["save_dir"], context["recent_filename"])
 
     def _format_header_value(self, value: Any) -> str:
         return str(value).replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
@@ -536,6 +573,9 @@ class SpectrumAddonState:
         return snapshot
 
     def _read_channels_once(self, channels: list[str]) -> tuple[dict, dict, dict]:
+        return self.vista_read.call(lambda: self._read_channels_unbounded(channels))
+
+    def _read_channels_unbounded(self, channels: list[str]) -> tuple[dict, dict, dict]:
         vistascan = self._require_vistascan()
         values = {}
         valid = {}
@@ -567,24 +607,82 @@ class SpectrumAddonState:
             self.status.update(updates)
             self.status["acquiring"] = self.acquiring
 
-    def acquisition_status(self) -> dict:
+    def acquisition_status(self, plan_after=None) -> dict:
         with self.lock:
             return {
                 **self.status,
+                "sampling_estimate": self.sampling_estimate,
+                "acquiring": self.acquiring or self.plan.running,
                 "stop_requested": self.stop_requested,
+                "stop_unconfirmed": self.stop_unconfirmed,
+                "xy": {**self.xy.status, "running": self.xy.running, "unconfirmed": self.xy.unconfirmed},
+                "plan": self.plan.snapshot(plan_after),
             }
 
     def request_stop(self) -> dict:
         with self.lock:
             self.stop_requested = True
             return {
-                "acquiring": self.acquiring,
+                "acquiring": self.acquiring or self.plan.running,
                 "stop_requested": self.stop_requested,
             }
 
     def _should_stop(self) -> bool:
         with self.lock:
             return self.stop_requested
+
+    def safety_status(self) -> dict:
+        scan = self.scan_interlock.snapshot() if self.acquiring or self.xy.running or self.plan.running else self.scan_interlock.check(force=True)
+        if self.stop_unconfirmed:
+            scan["reason"] = "Previous stage stop is unconfirmed. Check hardware and confirm Stop."
+        elif self.acquiring or self.plan.running:
+            scan["reason"] = "Acquisition is running. New execution is locked."
+        elif self.xy.running or self.xy.unconfirmed:
+            scan["reason"] = "XY motion is active or unconfirmed. Verify scanner position before continuing."
+        return {**scan, "acquiring": self.acquiring, "stop_unconfirmed": self.stop_unconfirmed,
+                "xy_running": self.xy.running, "xy_unconfirmed": self.xy.unconfirmed,
+                "allowed": scan["allowed"] and not self.acquiring and not self.plan.running and not self.stop_unconfirmed and not self.xy.running and not self.xy.unconfirmed}
+
+    def plan_preflight(self, payload: dict) -> dict:
+        scan = self.get_line_scan()
+        raw_limits = os.environ.get("DELAYLIM_SCANNER_LIMITS_UM")
+        limits = json.loads(raw_limits) if raw_limits else None
+        plan = validate_plan(scan, payload, limits)
+        safety = self.safety_status()
+        reasons = []
+        if not safety["allowed"]:
+            reasons.append(safety["reason"] if not self.acquiring else "Acquisition is running.")
+        context = None
+        if safety["allowed"]:
+            try:
+                context = self.xy.context(scan)
+            except Exception as exc:
+                reasons.append(str(exc))
+        can_move = safety["allowed"] and context is not None
+        reasons.append("Targets must be inside the saved scan; initial entry from outside is allowed." if can_move else "Selected-point move is blocked.")
+        return {**plan, "scan_id": scan["id"], "safety": safety, "can_execute": can_move,
+                "can_move_selected": can_move, "scope": "saved_scan_targets", "context": context, "reasons": reasons}
+
+    def prepare_xy(self, payload):
+        scan = self.get_line_scan()
+        raw_limits = os.environ.get("DELAYLIM_SCANNER_LIMITS_UM")
+        plan = validate_plan(scan, payload, json.loads(raw_limits) if raw_limits else None)
+        return self.xy.prepare(scan, plan, payload.get("position_index"))
+
+    def _stop_delay_confirmed(self, controller, ser, timeout_s=2.0):
+        self.stop_unconfirmed = True
+        self._update_status(phase="stopping", message="Stop requested; waiting for stage confirmation")
+        controller.stop(ser)
+        deadline = time.monotonic() + timeout_s
+        stable = 0
+        while time.monotonic() < deadline:
+            status = controller.safe_read_status(ser)
+            stable = stable + 1 if status is not None and not controller.is_moving_status(status) else 0
+            if stable >= 2:
+                self.stop_unconfirmed = False
+                return
+            time.sleep(.05)
+        raise SafetyError("Stage stop could not be confirmed. Check the hardware before continuing.")
 
     def _build_rows_from_samples(self, samples: list[dict], channels: list[str], settings: dict) -> list[dict]:
         time_zero = float(settings.get("timeZero", 30000))
@@ -620,6 +718,7 @@ class SpectrumAddonState:
         poll_interval_s: float,
         timeout_s: float,
         require_motion_start: bool = False,
+        target: int | None = None,
     ) -> dict:
         started = time.perf_counter()
         motion_seen = False
@@ -628,12 +727,16 @@ class SpectrumAddonState:
 
         while (time.perf_counter() - started) < timeout_s:
             if self._should_stop():
-                controller.stop(ser)
+                self._stop_delay_confirmed(controller, ser)
                 self._update_status(phase="stopped", message="Stop requested")
                 return {**last, "completed": False, "stopped": True}
 
             pos = controller.safe_read_pos(ser)
             status = controller.safe_read_status(ser)
+            self.scan_interlock.require_idle()
+            stage_status_safe(controller, status)
+            if pos is None:
+                raise SafetyError("Delay stage position is unavailable.")
             last = {"completed": False, "pos": pos, "status": status}
             self._update_status(
                 phase=phase,
@@ -649,14 +752,14 @@ class SpectrumAddonState:
                     stable_hits = 0
                 elif (not require_motion_start) or motion_seen:
                     stable_hits += 1
-                    if stable_hits >= 2:
+                    if stable_hits >= 2 and (target is None or abs(pos - target) <= 5):
                         return {**last, "completed": True, "stopped": False}
 
             time.sleep(poll_interval_s)
 
         return {**last, "completed": False, "stopped": False, "timeout": True}
 
-    def acquire_spectrum(self, app_state: AppState, payload: dict) -> dict:
+    def acquire_spectrum(self, app_state: AppState, payload: dict, *, fixed_save_context=None, spatial_position=None) -> dict:
         settings = dict(payload.get("settings") or {})
         channels = self._clean_channels(payload.get("channels") or settings.get("channels") or [])
         if not channels:
@@ -683,15 +786,27 @@ class SpectrumAddonState:
         with self.lock:
             if self.acquiring:
                 raise RuntimeError("Spectrum acquisition is already running.")
+            if self.xy.running or self.xy.unconfirmed:
+                raise SafetyError("XY motion is active or unconfirmed.")
+            if self.stop_unconfirmed:
+                raise SafetyError("Previous stage stop is unconfirmed. Confirm stop before acquiring.")
             self._require_vistascan()
             self.acquiring = True
-            self.stop_requested = False
+            if not self.plan.running:
+                self.stop_requested = False
 
         samples = []
         stopped = False
         previous_motion = None
+        restore_allowed = False
+        save_context = None
+        mvi_position = {}
         started_at = time.perf_counter()
         try:
+            self.scan_interlock.require_idle(force=True)
+            if self._should_stop():
+                raise SafetyError("Stop requested before acquisition setup.")
+            save_context = fixed_save_context or self._get_save_context_unlocked()
             self._update_status(
                 phase="validating",
                 sample_count=0,
@@ -706,9 +821,13 @@ class SpectrumAddonState:
                 first = next(iter(errors.items()))
                 raise RuntimeError(f"Readout validation failed for {first[0]}: {first[1]}")
             mvi_position = self._read_mvi_position_snapshot()
+            if spatial_position is not None:
+                mvi_position.update(source="Plan calibrated XY readback", scanner_x_um=spatial_position["x_um"],
+                                    scanner_y_um=spatial_position["y_um"])
 
             with app_state.lock:
                 controller, ser = app_state._require_connection()
+                stage_status_safe(controller, controller.safe_read_status(ser), require_idle=True)
                 previous_motion = app_state._read_motion_snapshot(controller, ser)
 
                 current = controller.read_pos(ser)
@@ -738,6 +857,9 @@ class SpectrumAddonState:
                     message=f"Moving to acquisition start ({direction})",
                 )
                 if abs(current - start) > 5:
+                    self.scan_interlock.require_idle(force=True)
+                    if self._should_stop():
+                        raise SafetyError("Stop requested before positioning.")
                     motion_current = clamp(current, 500, 97500)
                     controller.configure_motion_raw(
                         ser,
@@ -757,16 +879,20 @@ class SpectrumAddonState:
                         poll_interval_s=0.05,
                         timeout_s=timeout_s,
                         require_motion_start=False,
+                        target=start,
                     )
                     if prep.get("stopped"):
                         stopped = True
                     elif not prep.get("completed"):
                         raise RuntimeError("Could not reach acquisition start position before timeout.")
                     if self._should_stop():
-                        controller.stop(ser)
+                        self._stop_delay_confirmed(controller, ser)
                         stopped = True
 
                 if not stopped:
+                    self.scan_interlock.require_idle(force=True)
+                    if self._should_stop():
+                        raise SafetyError("Stop requested before sweep.")
                     controller.configure_motion_raw(
                         ser,
                         ini_pos=start,
@@ -779,6 +905,7 @@ class SpectrumAddonState:
                     next_point_index = 0
                     last_progress = -1.0
                     poll_interval_s = min(sample_interval_s, 0.01)
+                    capture_cycles = []
                     status_interval_s = 0.05
                     publish_interval_s = 0.05
                     last_status = None
@@ -787,7 +914,10 @@ class SpectrumAddonState:
 
                     def capture_sample(pos_value, status_value, progress_value) -> None:
                         nonlocal last_progress
+                        self.scan_interlock.require_idle()
                         values, valid, errors = self._read_channels_once(channels)
+                        if errors:
+                            raise SafetyError(f"MVI readout failed: {next(iter(errors.items()))}")
                         samples.append({
                             "t_s": time.perf_counter() - started_at,
                             "pos": pos_value,
@@ -802,9 +932,16 @@ class SpectrumAddonState:
                     start_status = controller.safe_read_status(ser)
                     start_pos = controller.safe_read_pos(ser)
                     if start_pos is not None:
+                        if abs(start_pos - start) > 5:
+                            raise SafetyError("Acquisition start position is outside tolerance.")
                         capture_sample(start_pos, start_status, 0.0)
                         next_point_index = 1
+                    else:
+                        raise SafetyError("Acquisition start position is unavailable.")
 
+                    self.scan_interlock.require_idle(force=True)
+                    if self._should_stop():
+                        raise SafetyError("Stop requested before sweep motion.")
                     if end >= start:
                         controller.move_to_fin(ser)
                     else:
@@ -823,16 +960,21 @@ class SpectrumAddonState:
                     )
                     while (time.perf_counter() - sweep_started) < timeout_s:
                         if self._should_stop():
-                            controller.stop(ser)
+                            self._stop_delay_confirmed(controller, ser)
                             stopped = True
                             self._update_status(phase="stopped", message="Stop requested")
                             break
 
+                        cycle_started = time.perf_counter()
                         pos = controller.safe_read_pos(ser)
+                        self.scan_interlock.require_idle()
+                        if pos is None:
+                            raise SafetyError("Delay stage position was lost during acquisition.")
                         now_loop = time.perf_counter()
                         status_checked = False
                         if (now_loop - last_status_read_at) >= status_interval_s:
                             last_status = controller.safe_read_status(ser)
+                            stage_status_safe(controller, last_status)
                             last_status_read_at = now_loop
                             status_checked = True
                         status = last_status
@@ -844,6 +986,7 @@ class SpectrumAddonState:
                                 target_progress = 0.0 if points <= 1 else next_point_index / (points - 1)
                                 if next_point_index < points and progress >= target_progress:
                                     capture_sample(pos, status, progress)
+                                    capture_cycles.append(time.perf_counter() - cycle_started + poll_interval_s)
                                     next_point_index += 1
                             if (now_loop - last_publish_at) >= publish_interval_s or next_point_index >= points:
                                 self._update_status(
@@ -886,6 +1029,14 @@ class SpectrumAddonState:
 
                         time.sleep(poll_interval_s)
 
+                    if not stopped:
+                        remaining = timeout_s - (time.perf_counter() - sweep_started)
+                        completion = self._wait_motion_publish(controller, ser, "sweeping", .05, max(0, remaining), target=end)
+                        if completion.get("stopped"):
+                            stopped = True
+                        elif not completion.get("completed"):
+                            raise SafetyError("Sweep completion/target position could not be confirmed before timeout.")
+
                     if not stopped and next_point_index < points:
                         final_status = controller.safe_read_status(ser)
                         final_pos = controller.safe_read_pos(ser)
@@ -899,7 +1050,14 @@ class SpectrumAddonState:
 
                     if not stopped and not samples:
                         raise RuntimeError("No samples were collected during delay sweep.")
+                    if not stopped and len(capture_cycles) >= 5:
+                        # Exclude waits for target spacing; retain position/status/SDK read costs.
+                        ordered = sorted(capture_cycles)
+                        cycle_s = ordered[min(len(ordered) - 1, math.ceil(len(ordered) * .9) - 1)]
+                        self.sampling_estimate = {"channels": list(channels), "cycle_s": cycle_s,
+                                                  "sample_count": len(ordered), "basis": "capture_cycle_p90"}
 
+                restore_allowed = True
                 self._update_status(phase="restoring", sample_count=len(samples), message="Restoring motion settings")
                 if previous_motion and app_state._motion_snapshot_is_valid(previous_motion):
                     controller.configure_motion_raw(
@@ -934,13 +1092,17 @@ class SpectrumAddonState:
 
             self._update_status(phase="saving", sample_count=len(samples), message="Saving spectrum")
             rows = self._build_rows_from_samples(samples, channels, settings)
+            settings["incomplete"] = stopped
+            settings["sampling_shortfall"] = not stopped and len(rows) < points
+            settings["warning"] = (f"Collected {len(rows)} of {points} requested points; sweep completed."
+                                   if settings["sampling_shortfall"] else "")
             saved = self.save_spectrum({
                 "channels": channels,
                 "settings": settings,
                 "created_at": datetime.now().isoformat(timespec="seconds"),
                 "mvi_position": mvi_position,
                 "rows": rows,
-            })
+            }, save_context=save_context)
             result = {
                 "channels": channels,
                 "settings": settings,
@@ -948,6 +1110,9 @@ class SpectrumAddonState:
                 "sample_count": len(samples),
                 "requested_points": points,
                 "actual_points": len(rows),
+                "incomplete": settings["incomplete"],
+                "sampling_shortfall": settings["sampling_shortfall"],
+                "warning": settings["warning"],
                 "elapsed_s": time.perf_counter() - started_at,
                 "stopped": stopped,
                 "saved": saved,
@@ -955,14 +1120,43 @@ class SpectrumAddonState:
             self._update_status(
                 phase="stopped" if stopped else "done",
                 sample_count=len(samples),
-                message="Stopped" if stopped else "Acquisition complete",
+                message="Stopped" if stopped else settings["warning"] or "Acquisition complete",
             )
             return result
         except Exception as exc:
-            self._update_status(phase="error", sample_count=len(samples), message=str(exc))
-            raise
-        finally:
+            message = str(exc)
             if previous_motion is not None:
+                try:
+                    with app_state.lock:
+                        controller, ser = app_state._require_connection()
+                        self._stop_delay_confirmed(controller, ser)
+                        restore_allowed = True
+                except Exception as stop_exc:
+                    message += f" Stop confirmation failed: {stop_exc}"
+                    restore_allowed = False
+            self._update_status(phase="error", sample_count=len(samples), message=message)
+            if samples:
+                rows = self._build_rows_from_samples(samples, channels, settings)
+                partial = {"channels": channels, "settings": {**settings, "incomplete": True, "failure": message},
+                           "created_at": datetime.now().isoformat(timespec="seconds"), "mvi_position": mvi_position, "rows": rows}
+                saved = None
+                recovery_path = None
+                try:
+                    saved = self.save_spectrum(partial, save_context=save_context)
+                except Exception as save_exc:
+                    # Preserve already collected data even if VistaScan/save-folder access was lost.
+                    recovery = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Delaylim" / "recovery"
+                    recovery.mkdir(parents=True, exist_ok=True)
+                    destination = recovery / f"partial-{time.time_ns()}.json"
+                    destination.write_text(json.dumps(partial, ensure_ascii=False), encoding="utf-8")
+                    recovery_path = str(destination)
+                    message += f" Primary save failed: {save_exc}"
+                return {**partial, "sample_count": len(samples), "actual_points": len(rows), "requested_points": points,
+                        "stopped": True, "incomplete": True, "error": message, "saved": saved, "recovery_path": recovery_path,
+                        "stop_unconfirmed": self.stop_unconfirmed, "elapsed_s": time.perf_counter() - started_at}
+            raise SafetyError(message) from exc
+        finally:
+            if previous_motion is not None and restore_allowed:
                 # Best effort restore if an exception interrupted the normal restore block.
                 try:
                     with app_state.lock:
@@ -979,7 +1173,7 @@ class SpectrumAddonState:
                     pass
             self._set_acquiring(False)
 
-    def save_spectrum(self, payload: dict) -> dict:
+    def save_spectrum(self, payload: dict, save_context: dict | None = None) -> dict:
         with self.lock:
             channels = self._clean_channels(payload.get("channels") or [])
             rows = payload.get("rows") or []
@@ -991,7 +1185,7 @@ class SpectrumAddonState:
             if not isinstance(rows, list) or not rows:
                 raise ValueError("Spectrum rows are empty.")
 
-            context = self._get_save_context_unlocked()
+            context = save_context or self._get_save_context_unlocked()
             output_path = self._next_spectrum_path(context)
             tmp_path = output_path.with_name(output_path.name + ".tmp")
 
@@ -1003,6 +1197,16 @@ class SpectrumAddonState:
             lines = [
                 ";DelayLim Spectrum",
                 f";CreatedAt : {created_at}",
+                f";Incomplete : {bool(settings.get('incomplete', False))}",
+                f";Sampling shortfall : {bool(settings.get('sampling_shortfall', False))}",
+                f";Warning : {self._format_header_value(settings.get('warning', ''))}",
+                f";Failure : {self._format_header_value(settings.get('failure', ''))}",
+                f";Plan ID : {self._format_header_value(settings.get('plan_id', ''))}",
+                f";Plan point : {self._format_numeric_value(settings.get('plan_index'))}",
+                f";Plan total : {self._format_numeric_value(settings.get('plan_total'))}",
+                f";Plan scan ID : {self._format_header_value(settings.get('plan_scan_id', ''))}",
+                f";Plan target X (um) : {self._format_numeric_value(settings.get('plan_x_um'))}",
+                f";Plan target Y (um) : {self._format_numeric_value(settings.get('plan_y_um'))}",
                 f";VistaScanFile : {self._format_header_value(context.get('recent_filename', ''))}",
                 f";Direction : {self._format_header_value(settings.get('direction', ''))}",
                 f";A target (um) : {self._format_numeric_value(settings.get('a'))}",
@@ -1120,6 +1324,7 @@ class SpectrumAddonState:
 APP = AppState()
 SPECTRUM = SpectrumAddonState()
 CFG = ApiConfig()
+COMMAND_LOCK = threading.Lock()
 
 
 def json_response(handler: BaseHTTPRequestHandler, code: int, payload: dict):
@@ -1196,21 +1401,79 @@ class ApiHandler(BaseHTTPRequestHandler):
                     {
                         "ok": True,
                         "spectrum": SPECTRUM.snapshot(),
-                        "acquisition": SPECTRUM.acquisition_status(),
+                        "acquisition": SPECTRUM.acquisition_status(int(query["plan_after"][0]) if "plan_after" in query else None),
                     },
                 )
                 return
 
+            if path == "/spectrum/safety":
+                json_response(self, 200, {"ok": True, "safety": SPECTRUM.safety_status()})
+                return
+
+            if path == "/spectrum/xy_position":
+                if SPECTRUM.acquiring or SPECTRUM.xy.running or SPECTRUM.plan.running:
+                    raise SafetyError("Wait for active movement/acquisition to finish.")
+                scan = SPECTRUM.get_line_scan()
+                json_response(self, 200, {"ok": True, "xy": SPECTRUM.xy.context(scan)})
+                return
+
+            if path == "/spectrum/line_scan":
+                if SPECTRUM.plan.running:
+                    raise SafetyError("Plan acquisition is running. Image refresh is locked.")
+                scan = SPECTRUM.get_line_scan()
+                if "channel" in query:
+                    if query.get("id", [""])[0] != scan["id"]:
+                        json_response(self, 409, {"ok": False, "error": "VistaScan saved a different scan. Refresh the latest scan."})
+                        return
+                    raster = read_channel(scan, int(query["channel"][0]))
+                    json_response(self, 200, {"ok": True, "pixels_base64": base64.b64encode(raster).decode("ascii")})
+                else:
+                    scan["channels"] = [{key: value for key, value in channel.items() if key != "path"} for channel in scan["channels"]]
+                    json_response(self, 200, {"ok": True, "scan": scan})
+                return
+
             json_response(self, 404, {"ok": False, "error": f"Unknown path: {path}"})
-        except (LimotionError, serial.SerialException, OSError) as exc:
+        except (LimotionError, serial.SerialException, OSError, ValueError) as exc:
             json_response(self, 400, {"ok": False, "error": str(exc)})
         except Exception as exc:
             json_response(self, 500, {"ok": False, "error": str(exc)})
 
     def do_POST(self):
         path = urlparse(self.path).path
+        guarded = False
         try:
             body = parse_json_body(self)
+            if path == "/spectrum/open_data_folder":
+                json_response(self, 200, {"ok": True, "folder": SPECTRUM.open_data_folder(body.get("scope", "current"))})
+                return
+            exclusive_paths = {"/connect", "/disconnect", "/set_params", "/move", "/move_absolute", "/step", "/home",
+                               "/spectrum/connect", "/spectrum/disconnect", "/spectrum/validate_channels",
+                               "/spectrum/acquire", "/spectrum/plan_acquire", "/spectrum/plan_preflight", "/spectrum/save_spectrum",
+                               "/spectrum/xy_prepare", "/spectrum/xy_move", "/spectrum/xy_verify"}
+            if path in exclusive_paths:
+                guarded = COMMAND_LOCK.acquire(blocking=False)
+                if not guarded:
+                    raise SafetyError("Another measurement/control command is active. Command rejected, not queued.")
+                if SPECTRUM.stop_unconfirmed:
+                    raise SafetyError("Stage stop is unconfirmed. Use Stop and check hardware before continuing.")
+                if SPECTRUM.xy.unconfirmed and path not in ("/spectrum/xy_verify", "/spectrum/connect"):
+                    raise SafetyError("XY completion is unconfirmed. Verify the scanner position before continuing.")
+
+            if path in ("/spectrum/xy_prepare", "/spectrum/xy_move", "/spectrum/xy_verify"):
+                with APP.lock:
+                    controller, ser = APP._require_connection()
+                    stage_status_safe(controller, controller.safe_read_status(ser), require_idle=True)
+                    if path == "/spectrum/xy_prepare":
+                        result = SPECTRUM.prepare_xy(body)
+                    else:
+                        scan = SPECTRUM.get_line_scan()
+                        result = SPECTRUM.xy.execute(body.get("token"), scan, body.get("confirm")) if path.endswith("xy_move") else SPECTRUM.xy.verify(scan, body.get("confirm"))
+                json_response(self, 200, {"ok": True, "xy": result})
+                return
+
+            if path == "/spectrum/plan_preflight":
+                json_response(self, 200, {"ok": True, "preflight": SPECTRUM.plan_preflight(body)})
+                return
 
             if path == "/connect":
                 port = str(body.get("port") or CFG.default_port)
@@ -1255,7 +1518,13 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/stop":
-                json_response(self, 200, {"ok": True, "state": APP.stop()})
+                if SPECTRUM.acquiring or SPECTRUM.xy.running or SPECTRUM.plan.running:
+                    json_response(self, 200, {"ok": True, "spectrum": SPECTRUM.request_stop()})
+                else:
+                    with APP.lock:
+                        controller, ser = APP._require_connection()
+                        SPECTRUM._stop_delay_confirmed(controller, ser)
+                        json_response(self, 200, {"ok": True, "state": APP.snapshot(light=True)})
                 return
 
             if path == "/home":
@@ -1283,6 +1552,10 @@ class ApiHandler(BaseHTTPRequestHandler):
                         "validation": SPECTRUM.validate_channels(channels),
                     },
                 )
+                return
+
+            if path == "/spectrum/plan_acquire":
+                json_response(self, 200, {"ok": True, "plan": SPECTRUM.plan.run(APP, body)})
                 return
 
             if path == "/spectrum/acquire":
@@ -1321,12 +1594,17 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return
 
             json_response(self, 404, {"ok": False, "error": f"Unknown path: {path}"})
+        except SafetyError as exc:
+            json_response(self, 409, {"ok": False, "error": str(exc)})
         except (LimotionConnectionError, LimotionCommunicationError, LimotionResponseError, LimotionValidationError) as exc:
             json_response(self, 400, {"ok": False, "error": str(exc)})
         except KeyError as exc:
             json_response(self, 400, {"ok": False, "error": f"Missing field: {exc}"})
         except Exception as exc:
             json_response(self, 500, {"ok": False, "error": str(exc)})
+        finally:
+            if guarded:
+                COMMAND_LOCK.release()
 
 
 def main():

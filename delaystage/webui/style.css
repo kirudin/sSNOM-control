@@ -1310,7 +1310,30 @@ body.dark-theme .preset-item {
 
 .spectrum-tabs {
   display: inline-flex;
+  flex-shrink: 0;
   gap: 6px;
+}
+
+.spectrum-folder-actions {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px;
+}
+
+.spectrum-folder-actions .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.spectrum-folder-actions .spectrum-note {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .spectrum-tab {
@@ -1360,7 +1383,8 @@ body.dark-theme .spectrum-tab:not(.active) {
   font-size: 0.68rem;
 }
 
-.line-image-field select {
+.line-image-field select,
+.line-image-field output {
   width: 100%;
   min-height: 32px;
   padding: 4px 8px;
@@ -1368,6 +1392,11 @@ body.dark-theme .spectrum-tab:not(.active) {
   border-radius: 8px;
   background-color: var(--glass-strong);
   color: var(--text);
+}
+
+.line-image-field output {
+  align-content: center;
+  overflow-wrap: anywhere;
 }
 
 .line-image-status {
@@ -1388,6 +1417,47 @@ body.dark-theme .spectrum-tab:not(.active) {
   height: auto;
   margin-inline: auto;
 }
+
+.line-scanner-xy {
+  min-height: 1.2em;
+  margin-top: 6px;
+  color: #e4eeff;
+  text-align: center;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-toolbar fieldset {
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+}
+.plan-toolbar legend { font-size: 0.72rem; color: var(--muted); }
+.plan-tool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.plan-tool-row label { font-size: 0.75rem; }
+.plan-tool-row input { width: 64px; min-height: 28px; padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--glass-strong); color: var(--text); }
+.plan-tool-row .btn[aria-pressed="true"],
+body.dark-theme .plan-tool-row .btn[aria-pressed="true"] { background: #426fbd; color: #fff; border-color: #8fb7f3; }
+.plan-tool-row [hidden] { display: none; }
+.plan-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 10px; align-items: start; }
+.plan-image-frame {
+  position: relative;
+  width: min(100%, calc(560px * var(--scan-aspect, 1)));
+  aspect-ratio: var(--scan-aspect, 1);
+  justify-self: center;
+}
+.line-image-preview #lineImageCanvas { width: 100%; height: 100%; }
+.line-image-preview #planOverlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+#planOverlay:focus-visible { outline: 2px solid #8fbbff; outline-offset: 2px; }
+.plan-position-list { color: #e4eeff; font-size: 0.74rem; min-width: 0; }
+.plan-position-list p { margin: 6px 0; color: #afc5e5; }
+#planPositions { max-height: 510px; overflow: auto; scrollbar-gutter: stable; }
+.plan-position { display: block; width: 100%; text-align: left; padding: 6px 4px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #e4eeff; font-size: 0.7rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.plan-position.selected { background: #253c5b; border-color: #6d95c8; }
+.plan-position.move-target { border-color: #ffe39a; color: #ffe39a; }
+.plan-position:disabled { opacity: 0.5; cursor: default; }
 
 .spectrum-layout {
   display: grid;
@@ -1425,6 +1495,42 @@ body.dark-theme .spectrum-tab:not(.active) {
   padding: 10px;
   min-height: 0;
 }
+
+#lineSpectrumPanel { height: 432px; min-height: 0; overflow: auto; box-sizing: border-box; }
+#lineSpectrumPanel:not([hidden]) { display: grid; grid-template-columns: 185px minmax(0, 1fr); gap: 10px; }
+#lineSpectrumPanel .plan-options { min-height: 0; overflow: auto; padding-right: 4px; }
+#lineSpectrumPanel .line-image-controls { align-items: start; }
+#lineSpectrumPanel .plan-scan-actions { display: flex; gap: 6px; width: 100%; }
+#lineSpectrumPanel .plan-scan-actions .btn { min-width: 0; padding: 4px 6px; font-size: 0.68rem; white-space: nowrap; }
+#spectrumMaxPoints { font-size: 0.65rem; line-height: 1.4; }
+#spectrumMaxPoints[data-over="true"] { color: var(--text); font-weight: 700; }
+#lineSpectrumPanel .line-image-field { width: 100%; }
+#lineSpectrumPanel .line-image-preview { margin-top: 0; min-width: 0; }
+#lineSpectrumPanel .line-image-preview[hidden] { display: none; }
+#lineSpectrumPanel .plan-toolbar fieldset { padding: 0; border: 0; margin: 10px 0 6px; min-width: 0; }
+#lineSpectrumPanel .plan-tool-row { gap: 5px; }
+#lineSpectrumPanel .plan-toolbar legend { font-size: 0.7rem; font-weight: 600; color: var(--muted); padding: 0; margin-bottom: 6px; }
+#lineSpectrumPanel .plan-mode-row,
+#lineSpectrumPanel .plan-edit-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#lineSpectrumPanel .plan-toolbar .btn { min-width: 0; min-height: 27px; padding: 4px 5px; font-size: 0.7rem; line-height: 1.25; box-shadow: none; }
+#lineSpectrumPanel .plan-count-row { display: flex; flex-wrap: nowrap; margin: 7px 0; }
+#lineSpectrumPanel .plan-count-row:not(:has(label:not([hidden]))) { display: none; }
+#lineSpectrumPanel .plan-count-row label:not([hidden]) { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: 5px; font-size: 0.7rem; }
+#lineSpectrumPanel .plan-count-row input { width: 48px; min-width: 0; box-sizing: border-box; font-size: 0.75rem; }
+#lineSpectrumPanel .plan-edit-row { margin-top: 7px; }
+#lineSpectrumPanel .plan-dimensions { display: block; white-space: pre-line; font-size: 0.67rem; line-height: 1.6; color: var(--text); font-variant-numeric: tabular-nums; margin: 5px 0; }
+#lineSpectrumPanel .plan-dimensions[hidden] { display: none; }
+#lineSpectrumPanel #planHelp { margin: 6px 0 0; font-size: 0.66rem; line-height: 1.4; }
+#lineSpectrumPanel #planSafety,
+#lineSpectrumPanel #planXYStatus { font-size: 0.66rem; line-height: 1.4; margin: 6px 0; overflow-wrap: anywhere; }
+#lineSpectrumPanel #planSafety:empty,
+#lineSpectrumPanel #planXYStatus:empty { display: none; }
+#lineSpectrumPanel .plan-image-frame { width: min(100%, calc(var(--plan-image-height, 180px) * var(--scan-aspect, 1))); }
+#lineSpectrumPanel .plan-workspace { grid-template-columns: minmax(0, 1fr) 145px; }
+#lineSpectrumPanel #planPositions { max-height: calc(var(--plan-image-height, 180px) - 48px); }
+#spectrumSafetyStatus { overflow-wrap: anywhere; }
+.spectrum-map-ready { display: inline-flex; align-items: center; gap: 10px; padding: 6px 10px; }
+.spectrum-map-ready .status-dot { display: inline-block; flex: 0 0 8px; width: 8px; height: 8px; }
 
 .spectrum-compare {
   align-self: start;
@@ -2150,6 +2256,7 @@ body.dark-theme .spectrum-curve-item {
   .spectrum-main {
     grid-template-rows: auto 360px;
   }
+  #lineSpectrumPanel { height: 360px; }
 
   .spectrum-toolbar {
     height: auto;

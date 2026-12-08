@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Delay Stage Control</title>
-    <link rel="stylesheet" href="./style.css?v=line-image-1" />
+    <link rel="stylesheet" href="./style.css?v=tip-capacity-1" />
   </head>
   <body>
     <div class="ambient ambient-a"></div>
@@ -23,8 +23,8 @@
             </label>
           </div>
           <div class="version-grid">
-            <p><span>App version</span><strong>v2.0 delaylim</strong></p>
-            <p><span>Latest update</span><strong>2026.06.04</strong></p>
+            <p><span>App version</span><strong>v2.1.0 delaylim</strong></p>
+            <p><span>Latest update</span><strong>2026.12.08</strong></p>
             <p><span>Device</span><strong>Limmotion-kriss</strong></p>
             <p><span>Developer</span><strong>Hwi Je Woo</strong></p>
             <p class="full"><span>Email</span><strong>hjwoo.aron@gmail.com</strong></p>
@@ -314,13 +314,17 @@
             <h2>Time-resolved Spectrum</h2>
             <p class="spectrum-subtitle">Delay-stage based add-on module for VistaScan spectrum acquisition</p>
           </div>
+          <div class="spectrum-folder-actions">
+            <button id="spectrumOpenFolder" class="btn secondary small-btn" type="button" title="Open the current MVI data directory (not a Plan spectrum subfolder)">Open data folder</button>
+            <p id="spectrumFolderStatus" class="spectrum-note" role="status" hidden></p>
+          </div>
           <div class="spectrum-tabs" role="tablist" aria-label="Measurement mode">
             <button class="spectrum-tab active" id="pointSpectrumTab" type="button" role="tab" aria-selected="true" aria-controls="pointSpectrumPanel">Spectrum</button>
-            <button class="spectrum-tab" id="lineSpectrumTab" type="button" role="tab" aria-selected="false" aria-controls="lineSpectrumPanel" tabindex="-1">Line Spectroscopy</button>
+            <button class="spectrum-tab" id="lineSpectrumTab" type="button" role="tab" aria-selected="false" aria-controls="lineSpectrumPanel" tabindex="-1">Map / Plan</button>
           </div>
         </div>
 
-        <div class="spectrum-layout" id="pointSpectrumPanel" role="tabpanel" aria-labelledby="pointSpectrumTab">
+        <div class="spectrum-layout" id="spectrumWorkspace">
           <aside class="spectrum-side">
             <div class="spectrum-card">
               <div class="section-title"><h3>MVI add-on</h3></div>
@@ -335,6 +339,11 @@
                 <button id="spectrumConnectButton" class="btn primary" type="button">Connect</button>
                 <button id="spectrumReleaseButton" class="btn secondary" type="button">Release</button>
               </div>
+              <p id="spectrumSafetyStatus" class="spectrum-note" role="status">Safety status unknown. Checked again before acquisition.</p>
+              <button id="spectrumCheckSafety" class="btn secondary spectrum-map-ready" type="button" aria-describedby="spectrumSafetyStatus">
+                <span id="spectrumMapReadyLed" class="status-dot" aria-hidden="true"></span>
+                <span>Ready to map</span>
+              </button>
             </div>
 
             <div class="spectrum-card">
@@ -352,6 +361,7 @@
               <label class="spectrum-field">
                 <span>Curve points</span>
                 <input id="spectrumPointsInput" type="number" step="1" min="10" max="2000" value="240" />
+                <span id="spectrumMaxPoints" role="status">Est. max: -- (after first measurement)</span>
               </label>
               <div class="spectrum-timing-card">
                 <span>Expected / point</span>
@@ -402,7 +412,7 @@
               </div>
             </div>
 
-            <div class="spectrum-plot-shell">
+            <div class="spectrum-plot-shell" id="pointSpectrumPanel" role="tabpanel" aria-labelledby="pointSpectrumTab">
               <svg id="spectrumSvg" class="spectrum-svg" viewBox="0 0 980 360" preserveAspectRatio="none" aria-label="Time-resolved curve">
                 <rect x="56" y="28" width="900" height="292" class="spectrum-plot-bg"></rect>
                 <g id="spectrumGrid" class="spectrum-grid"></g>
@@ -412,6 +422,63 @@
                 <g id="spectrumCrosshair" class="spectrum-crosshair" hidden></g>
               </svg>
             </div>
+        <section class="spectrum-card" id="lineSpectrumPanel" role="tabpanel" aria-labelledby="lineSpectrumTab" tabindex="0" hidden>
+          <aside class="plan-options">
+          <div class="line-image-controls">
+            <div class="plan-scan-actions">
+              <button id="lineRefreshScan" class="btn secondary" type="button">Refresh scan</button>
+              <button id="planShowTip" class="btn secondary" type="button" disabled title="Read current tip XY position without moving the scanner">Show tip</button>
+            </div>
+            <label class="line-image-field">
+              <span>Latest saved scan</span>
+              <output id="lineScanFile">No scan loaded</output>
+            </label>
+            <label class="line-image-field">
+              <span>Image channel</span>
+              <select id="lineImageChannel" disabled><option value="">No channel loaded</option></select>
+            </label>
+          </div>
+          <p class="spectrum-note line-image-status" id="lineImageStatus" role="status">Connect the MVI add-on in Spectrum to load the latest saved scan.</p>
+          <div class="plan-toolbar" id="planToolbar">
+            <fieldset id="planTools" disabled>
+              <legend>Plan</legend>
+              <div class="plan-tool-row plan-mode-row" role="group" aria-label="Plan shape">
+                <button type="button" class="btn secondary" data-plan-tool="point" aria-pressed="true">Point</button>
+                <button type="button" class="btn secondary" data-plan-tool="line" aria-pressed="false">Line</button>
+                <button type="button" class="btn secondary" data-plan-tool="grid" aria-pressed="false">Grid</button>
+              </div>
+              <div class="plan-tool-row plan-count-row">
+                <label id="planCountField" hidden>Points <input id="planCount" type="number" min="2" max="200" value="12" /></label>
+                <label id="planNxField" hidden>Grid X <input id="planNx" type="number" min="2" max="50" value="5" /></label>
+                <label id="planNyField" hidden>Grid Y <input id="planNy" type="number" min="2" max="50" value="5" /></label>
+              </div>
+              <output id="planDimensions" class="plan-dimensions" aria-label="Selected shape dimensions" hidden></output>
+              <div class="plan-tool-row plan-edit-row" role="group" aria-label="Edit plan">
+                <button id="planDelete" type="button" class="btn secondary" title="Delete selected shape (Delete)">Delete</button>
+                <button id="planUndo" type="button" class="btn secondary">Undo</button>
+                <button id="planClear" type="button" class="btn secondary" title="Clear the plan. Undo restores it.">Clear</button>
+              </div>
+              <p id="planHelp" class="spectrum-note">Click to add; drag to reposition.</p>
+            </fieldset>
+            <p id="planSafety" class="spectrum-note" role="status"></p>
+            <p id="planXYStatus" class="spectrum-note" role="status"></p>
+          </div>
+          </aside>
+          <div class="line-image-preview" id="lineImagePreview" hidden>
+            <div class="plan-workspace">
+              <div class="plan-image-frame" id="planImageFrame">
+                <canvas id="lineImageCanvas" role="img" aria-label="VistaScan channel preview"></canvas>
+                <canvas id="planOverlay" tabindex="0" aria-label="Measurement position editor. Drag to create or move points, lines and grids. Delete removes selection; Control Z undoes; Escape cancels drag."></canvas>
+              </div>
+              <aside class="plan-position-list">
+                <strong id="planSummary" aria-live="polite">0 positions</strong>
+                <p id="planSelection">No selection</p>
+                <div id="planPositions"></div>
+              </aside>
+            </div>
+            <div id="lineScannerXY" class="line-scanner-xy"></div>
+          </div>
+        </section>
           </section>
 
           <aside class="spectrum-compare">
@@ -421,29 +488,14 @@
             </div>
           </aside>
         </div>
-        <section class="spectrum-card" id="lineSpectrumPanel" role="tabpanel" aria-labelledby="lineSpectrumTab" tabindex="0" hidden>
-          <div class="line-image-controls">
-            <button id="lineOpenFolder" class="btn secondary" type="button">Open VistaScan folder</button>
-            <input id="lineFolderInput" type="file" webkitdirectory multiple hidden />
-            <label class="line-image-field">
-              <span>Scan file</span>
-              <select id="lineScanFile" disabled><option value="">No scan loaded</option></select>
-            </label>
-            <label class="line-image-field">
-              <span>Image channel</span>
-              <select id="lineImageChannel" disabled><option value="">No channel loaded</option></select>
-            </label>
-          </div>
-          <p class="spectrum-note line-image-status" id="lineImageStatus" role="status">Select a VistaScan save folder to preview a scan.</p>
-          <div class="line-image-preview" id="lineImagePreview" hidden>
-            <canvas id="lineImageCanvas" role="img" aria-label="VistaScan channel preview"></canvas>
-          </div>
-        </section>
+
       </section>
     </div>
 
     <script src="./script.js"></script>
-    <script src="./spectrum_addon.js?v=line-image-1"></script>
-    <script src="./line_image_preview.js"></script>
+    <script src="./spectrum_addon.js?v=plan-render-opt-1"></script>
+    <script src="./plan_geometry.js?v=plan-render-opt-1"></script>
+    <script src="./spatial_plan.js?v=plan-render-opt-1"></script>
+    <script src="./line_image_preview.js?v=plan-size-1"></script>
   </body>
 </html>

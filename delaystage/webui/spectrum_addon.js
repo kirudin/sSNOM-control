@@ -6,7 +6,15 @@
   const COLORS = ["#ef4444", "#2563eb", "#16a34a", "#111827", "#f59e0b", "#7c3aed", "#0891b2", "#db2777"];
   const state = {
     connected: false,
+    safety: null,
+    checkingSafety: false,
+    starting: false,
+    xyBusy: false,
     running: false,
+    planRequest: null,
+    planAfter: 0,
+    planRecovering: false,
+    pollingStatus: false,
     runTimer: null,
     statusTimer: null,
     runStartMs: 0,
@@ -14,6 +22,7 @@
     curves: [],
     runCounter: 0,
     saveContext: null,
+    samplingEstimate: null,
     channelColorMap: {},
     selectedChannels: [],
     knownChannels: [],
@@ -92,6 +101,9 @@
       const panel = document.getElementById(tab.getAttribute("aria-controls"));
       if (panel) panel.hidden = !selected;
     });
+    if (activeTab === el.lineTab) activeTab.dispatchEvent(new Event("line-spectrum-opened"));
+    renderConnection();
+    if (activeTab === el.pointTab) schedulePlotRender();
   }
 
   function parseNumber(value, fallback = 0) {
@@ -255,6 +267,8 @@
 
   async function apiRequest(path, method = "GET", body = null) {
     const init = { method };
+    if (path.startsWith("/spectrum/status") || path === "/spectrum/stop_acquire") init.signal = AbortSignal.timeout(5000);
+    if (path === "/spectrum/xy_verify") init.signal = AbortSignal.timeout(10000);
     if (body !== null) {
       init.headers = { "Content-Type": "application/json" };
       init.body = JSON.stringify(body);
@@ -262,7 +276,17 @@
     const response = await fetch(`${API_BASE}${path}`, init);
     const payload = await response.json();
     if (!response.ok || payload.ok === false) {
-      throw new Error(payload.error || `HTTP ${response.status}`);
+      const error = new Error(payload.error || `HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    if (payload.acquisition && Object.hasOwn(payload.acquisition, "sampling_estimate")) {
+      const next = payload.acquisition.sampling_estimate;
+      const previous = state.samplingEstimate;
+      if (next?.cycle_s !== previous?.cycle_s || !sameChannels(next?.channels || [], previous?.channels || [])) {
+        state.samplingEstimate = next;
+        renderPlotControls();
+      }
     }
     return payload;
   }
@@ -333,7 +357,7 @@
   }
 
   function runIsVisible(runId) {
-    return !state.hiddenRunIds.has(runId);
+    return !state.hiddenRunIds.has(String(runId));
   }
 
   async function refreshSaveContext() {
@@ -346,6 +370,23 @@
       state.saveContext = payload.save_context || null;
     } catch (_error) {
       state.saveContext = null;
+    }
+  }
+
+  async function openDataFolder() {
+    const button = document.getElementById("spectrumOpenFolder");
+    const status = document.getElementById("spectrumFolderStatus");
+    button.disabled = true;
+    status.hidden = false;
+    status.textContent = "Opening data folder...";
+    try {
+      const result = await apiRequest("/spectrum/open_data_folder", "POST", {scope: "current"});
+      status.textContent = "Data folder opened.";
+      button.title = result.folder.path;
+    } catch (error) {
+      status.textContent = `Cannot open folder: ${error.message}`;
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -364,6 +405,7 @@
   }
 
   function invalidateValidation() {
+    renderPlotControls();
     scheduleReadoutSave();
     state.validation = {
       status: "idle",
@@ -466,20 +508,20 @@
       return { ...curve, axis: curve.axis || channelAxis(curve.channel), points };
     });
 
-    const allY = curves.flatMap((curve) => curve.points.map((point) => point.y)).filter(Number.isFinite);
-    const yMin = allY.length ? Math.min(...allY) : 0;
-    const yMax = allY.length ? Math.max(...allY) : 1;
-    const ySpan = Math.max(yMax - yMin, 1e-12);
-    const offsetStep = ySpan * (getOffsetPercent() / 100);
-    if (offset && offsetStep > 0) {
-      curves.forEach((curve, index) => {
-        curve.points.forEach((point) => {
-          point.y += index * offsetStep;
-        });
-      });
-    }
-
     const runIds = [...new Set(curves.map((curve) => curve.runId || curve.id))];
+    // All channels from one acquisition share the same offset index; units remain separate.
+    if (offset) {
+      for (const axis of ["amp", "phase"]) {
+        const axisCurves = curves.filter(curve => curve.axis === axis);
+        const values = axisCurves.flatMap(curve => curve.points.map(p => p.y)).filter(Number.isFinite);
+        const span = values.length ? Math.max(...values) - Math.min(...values) : 1;
+        const step = Math.max(span, 1e-12) * getOffsetPercent() / 100;
+        axisCurves.forEach(curve => {
+          const index = runIds.indexOf(curve.runId || curve.id);
+          curve.points.forEach(point => { point.y += index * step; });
+        });
+      }
+    }
     const baseAlpha = getBaseAlpha();
     return curves.map((curve) => {
       const runIndex = Math.max(runIds.indexOf(curve.runId || curve.id), 0);
@@ -548,13 +590,8 @@
   }
 
   function renderConnection() {
-    if (el.lineTab) {
-      if (state.running && el.lineTab.getAttribute("aria-selected") === "true") {
-        selectMeasurementTab(el.pointTab);
-        el.pointTab.focus();
-      }
-      el.lineTab.disabled = state.running;
-    }
+    const planning = el.lineTab?.getAttribute("aria-selected") === "true";
+    document.dispatchEvent(new CustomEvent("plan-execution-state", { detail: { busy: state.running || state.starting || state.xyBusy } }));
     if (el.connectionText) el.connectionText.textContent = state.connected ? "Ready" : "Disconnected";
     if (el.connectionDetail) {
       if (!state.connected) {
@@ -568,10 +605,90 @@
     if (el.connectionDot) {
       el.connectionDot.className = `status-dot ${state.connected ? "connected" : ""}`;
     }
-    if (el.acquire) el.acquire.disabled = !state.connected || state.running;
-    if (el.stop) el.stop.disabled = !state.running;
-    if (el.release) el.release.disabled = !state.connected || state.running;
-    if (el.validate) el.validate.disabled = !state.connected || state.running;
+    if (el.acquire) {
+      const blocked = !state.connected ? "Connect the MVI add-on first."
+        : state.running ? "Acquisition is running."
+        : state.starting ? "Preparing acquisition."
+        : state.xyBusy ? "XY operation is running."
+        : state.checkingSafety ? "Checking VistaScan state."
+        : state.safety?.allowed === false ? state.safety.reason || "Safety status is unavailable."
+        : planning && !window.DELAYLIM_GET_PLAN?.() ? "Load a scan and add at least one planned point." : "";
+      el.acquire.disabled = !!blocked;
+      el.acquire.title = blocked ? `Acquire blocked: ${blocked}` : planning
+        ? "Acquire a spectrum at every planned position in numbered order" : "Acquire at the current scanner position";
+    }
+    if (el.stop) {
+      el.stop.disabled = !state.running && !state.xyBusy;
+      el.stop.title = state.xyBusy ? "Cancel pending work. An already dispatched XY move may still complete; use VistaScan/hardware controls if needed." : "Stop acquisition and confirm delay stage stop";
+    }
+    if (el.release) el.release.disabled = !state.connected || state.running || state.starting || state.xyBusy;
+    if (el.validate) el.validate.disabled = !state.connected || state.running || state.starting || state.xyBusy;
+    if (el.channel) el.channel.disabled = state.running || state.starting || state.xyBusy;
+    if (el.points) el.points.disabled = state.running || state.starting || state.xyBusy;
+    const readyButton = document.getElementById("spectrumCheckSafety");
+    const readyLed = document.getElementById("spectrumMapReadyLed");
+    const waiting = state.checkingSafety || state.running || state.starting || state.xyBusy;
+    const ready = state.connected && state.safety?.allowed === true && !!window.DELAYLIM_GET_PLAN?.();
+    const blocked = state.connected && state.safety?.allowed === false;
+    if (readyLed) readyLed.className = `status-dot${waiting ? " pending" : blocked ? " offline" : ready ? " connected" : ""}`;
+    if (readyButton) {
+      readyButton.disabled = waiting;
+      readyButton.dataset.state = waiting ? "checking" : blocked ? "blocked" : ready ? "ready" : "unknown";
+      readyButton.title = waiting ? "Checking or executing."
+        : !state.connected ? "MVI connection not confirmed. Click to refresh readiness."
+        : blocked ? `Not ready: ${state.safety.reason || "Safety state unknown"}. Click to recheck; an XY lock is released only after stable readback. No movement is sent.`
+        : !ready ? "Load a scan and add a plan. Click to refresh scan readiness."
+        : "Plan ready at last check. Click to recheck; safety and geometry are checked again before Acquire.";
+      readyButton.setAttribute("aria-label", `Ready to map: ${readyButton.dataset.state}. Recheck readiness`);
+    }
+  }
+
+  async function checkSafety({ recoverXY = false } = {}) {
+    if (state.checkingSafety || (recoverXY && (state.running || state.starting || state.xyBusy))) return false;
+    state.checkingSafety = true;
+    const label = document.getElementById("spectrumSafetyStatus");
+    const button = document.getElementById("spectrumCheckSafety");
+    button.disabled = true;
+    label.textContent = "Checking VistaScan scan status...";
+    renderConnection();
+    try {
+      const status = await apiRequest("/spectrum/status");
+      state.connected = Boolean(status.spectrum?.connected);
+      async function readSafety() {
+        const response = await fetch(`${API_BASE}/spectrum/safety`, { cache: "no-store", signal: AbortSignal.timeout(2500) });
+        const payload = await response.json();
+        if (!response.ok || !payload.safety) throw new Error(response.status === 404
+          ? "Safety API unavailable. Restart the API after scanning/measurement has stopped."
+          : payload.error || "Safety status unavailable.");
+        return payload.safety;
+      }
+      state.safety = await readSafety();
+      let verified = false;
+      // Only an explicit readiness click may release the latch, never startup or Acquire.
+      if (recoverXY && state.connected && state.safety.xy_unconfirmed && state.safety.scanning === false &&
+          !state.safety.xy_running && !state.safety.acquiring && !state.safety.stop_unconfirmed && !status.acquisition?.plan?.running) {
+        label.textContent = "Verifying stable XY position; no motion will be sent...";
+        const result = await apiRequest("/spectrum/xy_verify", "POST", {confirm: true});
+        if (result.xy?.phase !== "verified") throw new Error("Stable XY position could not be verified.");
+        document.dispatchEvent(new CustomEvent("xy-readback-verified", {detail: result.xy}));
+        state.safety = await readSafety();
+        verified = true;
+        if (state.validation.status === "error") {
+          state.validation = {status: "idle", channels: [], results: [], message: "Channels not validated."};
+          renderValidation();
+        }
+      }
+      label.textContent = state.safety.allowed
+        ? verified ? "XY verified; lock released. Press Acquire to start." : "VistaScan idle at last check. Rechecked before Acquire."
+        : `Blocked: ${state.safety.reason}`;
+      return !!state.safety.allowed;
+    } catch (error) {
+      state.safety = { allowed: false, reason: error.message };
+      label.textContent = `Blocked: ${error.message}`;
+      return false;
+    } finally {
+      state.checkingSafety = false; button.disabled = false; renderConnection();
+    }
   }
 
   function renderValidation() {
@@ -647,6 +764,8 @@
     const plot = state.plotBox;
     const curves = getDisplayCurves();
     const domain = getDomains(curves);
+    plot.width = domain.hasAmp && domain.hasPhase ? 860 : 900;
+    el.svg?.querySelector(".spectrum-plot-bg")?.setAttribute("width", plot.width);
     state.plotDomain = domain;
     const lineWidth = getLineWidth();
     const scaleX = (x) => plot.left + ((x - domain.xMin) / (domain.xMax - domain.xMin)) * plot.width;
@@ -777,6 +896,18 @@
       const profile = getMotionProfile(settings);
       const dwellMs = (profile.tTotal * 1000) / Math.max(settings.points, 1);
       el.dwell.textContent = `${formatDurationMs(dwellMs)}/pt | ${formatDurationMs(profile.tTotal * 1000)} total`;
+      const output = document.getElementById("spectrumMaxPoints");
+      const estimate = state.samplingEstimate;
+      if (output) {
+        const valid = estimate && Number.isFinite(estimate.cycle_s) && estimate.cycle_s > 0 &&
+          sameChannels(settings.channels, estimate.channels || []);
+        const maximum = valid ? Math.min(2000, Math.floor(profile.tTotal / estimate.cycle_s) + 1) : null;
+        output.dataset.over = String(valid && settings.points > maximum);
+        output.textContent = valid
+          ? `Est. max: ~${maximum} pts | ${(estimate.cycle_s * 1000).toFixed(1)} ms/sample${settings.points > maximum ? " | Request exceeds estimate" : ""}`
+          : "Est. max: -- (measure these channels first)";
+        output.title = "Estimated from A-B sweep duration (including acceleration) and the last measured 90th-percentile capture cycle. Not guaranteed; input is unchanged. Software limit: 2000 points.";
+      }
     }
   }
 
@@ -801,13 +932,13 @@
         <div class="spectrum-run-item ${runIsVisible(run.runId) ? "" : "is-muted"}" data-run-id="${run.runId}">
           <div class="spectrum-run-head">
             <div class="spectrum-run-copy">
-              <strong>${run.runName}</strong>
-              <span>${run.saveError || spectrumDisplayName(run.saved)}</span>
+              <strong>${run.runName.replace(/^Run /, "Set ")}</strong>
+              <span>${run.curves.some(curve => curve.settings?.incomplete) ? "Incomplete | " : run.curves.some(curve => curve.settings?.sampling_shortfall) ? "Fewer samples | " : ""}${run.saveError || spectrumDisplayName(run.saved)}</span>
             </div>
             <button class="spectrum-run-toggle ${runIsVisible(run.runId) ? "active" : ""}" type="button" data-run-toggle="${run.runId}">
               ${runIsVisible(run.runId) ? "on" : "off"}
             </button>
-            <span class="spectrum-run-count">${run.curves.length}ch | ${formatPointCount(run.pointCount, run.requestedPointCount)}</span>
+            <span class="spectrum-run-count">${run.curves.length}ch / set | ${formatPointCount(run.pointCount, run.requestedPointCount)}</span>
           </div>
         </div>
       `)
@@ -834,6 +965,7 @@
       if (el.connectionText) el.connectionText.textContent = "Connecting";
       const payload = await apiRequest("/spectrum/connect", "POST", {});
       state.connected = Boolean(payload.spectrum?.connected);
+      await checkSafety();
       await refreshSaveContext();
       state.validation = {
         status: "idle",
@@ -955,7 +1087,7 @@
     const channels = acquisition?.channels || [];
     const settings = acquisition?.settings || {};
     const saved = acquisition?.saved || null;
-    const pointCount = rows.length || Number(settings.points || 0);
+    const pointCount = rows.length;
     const requestedPointCount = Number(acquisition?.requested_points || settings.points || pointCount || 0);
     const sampleCount = Number(acquisition?.sample_count || 0);
     return channels.map((channel, index) => ({
@@ -1006,11 +1138,21 @@
   }
 
   async function pollAcquisitionStatus() {
-    if (!state.running) return;
+    if (!state.running || state.pollingStatus) return;
+    state.pollingStatus = true;
     try {
-      const payload = await apiRequest("/spectrum/status");
+      const payload = await apiRequest(`/spectrum/status${state.planRequest ? `?plan_after=${state.planAfter}` : ""}`);
+      if (!state.running) return;
       const acquisition = payload.acquisition || {};
       window.DELAYLIM_APPLY_SPECTRUM_STATUS?.(acquisition);
+      if (state.planRequest) {
+        const plan = acquisition.plan;
+        if (plan?.request_id === state.planRequest) {
+          applyPlanProgress(plan);
+          if (state.planRecovering && !plan.running) await finishPlanAcquire();
+        }
+        return;
+      }
       if (el.runMeta) {
         const phase = acquisition.phase || "acquiring";
         const count = Number(acquisition.sample_count || 0);
@@ -1022,7 +1164,7 @@
       }
     } catch (_error) {
       // Keep acquisition running; final request will report hard failures.
-    }
+    } finally { state.pollingStatus = false; }
   }
 
   function startAcquisitionStatusPoll() {
@@ -1037,70 +1179,161 @@
   }
 
   async function startAcquire() {
-    if (!state.connected || state.running) return;
-    saveReadoutChannels();
-    const settings = getDelaySettings();
-    if (settings.channels.length === 0) return;
-    const alreadyValid =
-      state.validation.status === "valid" &&
-      sameChannels(settings.channels, state.validation.channels);
-    if (!alreadyValid && !(await validateReadoutChannels())) {
-      if (el.runTitle) el.runTitle.textContent = "Validation failed";
-      if (el.runMeta) el.runMeta.textContent = "Fix failed readout channels before acquisition";
-      return;
-    }
-    await refreshSaveContext();
-    const runId = Date.now();
-    const runNumber = state.runCounter + 1;
-    const runName = `Run ${String(runNumber).padStart(3, "0")}`;
-    const createdAt = new Date().toISOString();
-    const profile = getMotionProfile(settings);
-    settings.expected_time_s = profile.tTotal;
-    settings.expected_ms_per_point = (profile.tTotal * 1000) / Math.max(settings.points, 1);
-    state.activeCurves = [];
-    state.running = true;
-    state.runStartMs = performance.now();
-    window.DELAYLIM_SPECTRUM_BUSY = true;
-    if (el.runTitle) el.runTitle.textContent = "Acquiring";
-    if (el.runMeta) {
-      el.runMeta.textContent = `${settings.direction} | preparing start position`;
-    }
-    render();
-    startAcquisitionStatusPoll();
+    if (!state.connected || state.running || state.starting || state.xyBusy) return;
+    if (el.lineTab?.getAttribute("aria-selected") === "true") return startPlanAcquire();
+    state.starting = true;
+    renderConnection();
     try {
-      const payload = await apiRequest("/spectrum/acquire", "POST", {
-        channels: settings.channels,
-        settings,
-        sample_interval_s: clamp(settings.expected_ms_per_point / 2000, 0.002, 0.02),
-      });
-      const acquisition = payload.acquisition || {};
-      const curves = curvesFromAcquisition(acquisition, runId, runName, createdAt);
-      state.curves.unshift(...curves);
-      const keepRunIds = [...new Set(state.curves.map((curve) => curve.runId))].slice(0, 6);
-      state.curves = state.curves.filter((curve) => keepRunIds.includes(curve.runId));
-      state.hiddenRunIds.forEach((runId) => {
-        if (!keepRunIds.includes(runId)) state.hiddenRunIds.delete(runId);
-      });
-      state.runCounter += 1;
-      state.activeCurves = [];
-      await refreshSaveContext();
-      if (el.runTitle) el.runTitle.textContent = acquisition.stopped ? "Stopped" : "Saved";
-      if (el.runMeta) {
-        const savedName = spectrumDisplayName(acquisition.saved, "spectrum saved");
-        const pointCount = Array.isArray(acquisition.rows)
-          ? acquisition.rows.length
-          : Number(acquisition.settings?.points || settings.points || 0);
-        const requestedPointCount = Number(acquisition.requested_points || acquisition.settings?.points || settings.points || pointCount || 0);
-        el.runMeta.textContent = `${savedName} | ${formatPointCount(pointCount, requestedPointCount)}`;
+      if (!(await checkSafety())) return;
+      saveReadoutChannels();
+      const settings = getDelaySettings();
+      if (settings.channels.length === 0) return;
+      const alreadyValid =
+        state.validation.status === "valid" &&
+        sameChannels(settings.channels, state.validation.channels);
+      if (!alreadyValid && !(await validateReadoutChannels())) {
+        if (el.runTitle) el.runTitle.textContent = "Validation failed";
+        if (el.runMeta) el.runMeta.textContent = "Fix failed readout channels before acquisition";
+        return;
       }
-    } catch (error) {
-      if (el.runTitle) el.runTitle.textContent = "Acquire failed";
-      if (el.runMeta) el.runMeta.textContent = error.message;
-    } finally {
-      state.running = false;
-      stopAcquisitionStatusPoll();
-      window.DELAYLIM_SPECTRUM_BUSY = false;
+      await refreshSaveContext();
+      const runId = Date.now();
+      const runNumber = state.runCounter + 1;
+      const runName = `Run ${String(runNumber).padStart(3, "0")}`;
+      const createdAt = new Date().toISOString();
+      const profile = getMotionProfile(settings);
+      settings.expected_time_s = profile.tTotal;
+      settings.expected_ms_per_point = (profile.tTotal * 1000) / Math.max(settings.points, 1);
+      state.activeCurves = [];
+      state.running = true;
+      state.runStartMs = performance.now();
+      window.DELAYLIM_SPECTRUM_BUSY = true;
+      if (el.runTitle) el.runTitle.textContent = "Acquiring";
+      if (el.runMeta) {
+        el.runMeta.textContent = `${settings.direction} | preparing start position`;
+      }
       render();
+      startAcquisitionStatusPoll();
+      try {
+        const payload = await apiRequest("/spectrum/acquire", "POST", {
+          channels: settings.channels,
+          settings,
+          sample_interval_s: clamp(settings.expected_ms_per_point / 2000, 0.002, 0.02),
+        });
+        const acquisition = payload.acquisition || {};
+        const curves = curvesFromAcquisition(acquisition, runId, runName, createdAt);
+        state.curves.unshift(...curves);
+        const keepRunIds = [...new Set(state.curves.map((curve) => curve.runId))].slice(0, 6);
+        state.curves = state.curves.filter((curve) => keepRunIds.includes(curve.runId));
+        state.hiddenRunIds.forEach((runId) => {
+          if (!keepRunIds.some(id => String(id) === runId)) state.hiddenRunIds.delete(runId);
+        });
+        state.runCounter += 1;
+        state.activeCurves = [];
+        await refreshSaveContext();
+        if (el.runTitle) el.runTitle.textContent = acquisition.incomplete ? "Incomplete set" : acquisition.stopped ? "Stopped" : acquisition.sampling_shortfall ? "Saved with warning" : "Saved";
+        if (el.runMeta) {
+          const savedName = spectrumDisplayName(acquisition.saved, "spectrum saved");
+          const pointCount = Array.isArray(acquisition.rows)
+            ? acquisition.rows.length
+            : Number(acquisition.settings?.points || settings.points || 0);
+          const requestedPointCount = Number(acquisition.requested_points || acquisition.settings?.points || settings.points || pointCount || 0);
+          el.runMeta.textContent = acquisition.error
+            ? `${acquisition.error} | ${acquisition.recovery_path || savedName}`
+            : `${savedName} | ${formatPointCount(pointCount, requestedPointCount)}`;
+        }
+      } catch (error) {
+        if (el.runTitle) el.runTitle.textContent = "Acquire failed";
+        if (el.runMeta) el.runMeta.textContent = error.message;
+      } finally {
+        state.running = false;
+        stopAcquisitionStatusPoll();
+        window.DELAYLIM_SPECTRUM_BUSY = false;
+        render();
+      }
+    } finally {
+      state.starting = false;
+      await checkSafety();
+      renderConnection();
+    }
+  }
+
+  function applyPlanProgress(plan) {
+    let changed = false;
+    for (const entry of plan.results || []) {
+      if (entry.index <= state.planAfter) continue;
+      state.planAfter = entry.index;
+      const curves = curvesFromAcquisition(entry.acquisition, `${plan.id}-${entry.index}`,
+        `Point ${String(entry.index).padStart(3, "0")}`, new Date().toISOString());
+      state.curves.unshift(...curves);
+      changed = true;
+    }
+    if (changed) {
+      const keep = new Set([...new Set(state.curves.map(c => c.runId))].slice(0, 6));
+      state.curves = state.curves.filter(c => keep.has(c.runId));
+      state.hiddenRunIds.forEach(id => { if (!keep.has(id)) state.hiddenRunIds.delete(id); });
+      renderCurveList(); schedulePlotRender();
+    }
+    if (el.runTitle) el.runTitle.textContent = plan.running ? `Plan ${plan.index || 0}/${plan.total}` : `Plan ${plan.phase}`;
+    if (el.runMeta) el.runMeta.textContent = `${plan.completed}/${plan.total} saved | ${plan.message || ""}${plan.running && plan.warning_count ? ` | ${plan.warning_count} sample-count warning(s)` : ""}`;
+    document.dispatchEvent(new CustomEvent("plan-acquisition-progress", {detail: plan}));
+  }
+
+  async function finishPlanAcquire() {
+    state.running = false;
+    state.planRequest = null;
+    state.planRecovering = false;
+    stopAcquisitionStatusPoll();
+    window.DELAYLIM_SPECTRUM_BUSY = false;
+    await refreshSaveContext();
+    await checkSafety();
+    render();
+  }
+
+  async function startPlanAcquire() {
+    const plan = window.DELAYLIM_GET_PLAN?.();
+    if (!plan) return;
+    state.starting = true;
+    renderConnection();
+    try {
+      if (!(await checkSafety())) return;
+      saveReadoutChannels();
+      const settings = getDelaySettings();
+      if (!settings.channels.length) return;
+      if (!(state.validation.status === "valid" && sameChannels(settings.channels, state.validation.channels)) && !(await validateReadoutChannels())) return;
+      const profile = getMotionProfile(settings);
+      settings.expected_time_s = profile.tTotal;
+      settings.expected_ms_per_point = profile.tTotal * 1000 / Math.max(settings.points, 1);
+      state.planRequest = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      state.planAfter = 0;
+      state.planRecovering = false;
+      state.running = true;
+      window.DELAYLIM_SPECTRUM_BUSY = true;
+      render(); startAcquisitionStatusPoll();
+      try {
+        const result = await apiRequest("/spectrum/plan_acquire", "POST", {
+          ...plan, request_id: state.planRequest, confirm: true, channels: settings.channels, settings,
+          sample_interval_s: clamp(settings.expected_ms_per_point / 2000, 0.002, 0.02),
+        });
+        if (!result.plan) throw new Error("Plan response missing. Check API version.");
+        applyPlanProgress(result.plan);
+        await finishPlanAcquire();
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500) {
+          if (el.runTitle) el.runTitle.textContent = "Plan rejected";
+          if (el.runMeta) el.runMeta.textContent = error.status === 404 ? "Restart the API when scanning and measurement are idle to enable Plan Acquire." : error.message;
+          await finishPlanAcquire();
+          return;
+        }
+        // A lost HTTP response does not prove hardware work has stopped.
+        state.planRecovering = true;
+        if (el.runTitle) el.runTitle.textContent = "Plan state unconfirmed";
+        if (el.runMeta) el.runMeta.textContent = `${error.message} | Stop requested; waiting for server status.`;
+        try { await apiRequest("/spectrum/stop_acquire", "POST", {}); } catch (_) { /* Keep controls locked. */ }
+      }
+    } finally {
+      state.starting = false;
+      renderConnection();
     }
   }
 
@@ -1118,7 +1351,7 @@
     const keepRunIds = [...new Set(state.curves.map((curve) => curve.runId))].slice(0, 6);
     state.curves = state.curves.filter((curve) => keepRunIds.includes(curve.runId));
     state.hiddenRunIds.forEach((runId) => {
-      if (!keepRunIds.includes(runId)) state.hiddenRunIds.delete(runId);
+      if (!keepRunIds.some(id => String(id) === runId)) state.hiddenRunIds.delete(runId);
     });
     state.activeCurves = [];
     state.runCounter += 1;
@@ -1131,16 +1364,15 @@
   async function stopAcquire() {
     clearInterval(state.runTimer);
     state.runTimer = null;
-    stopAcquisitionStatusPoll();
-    if (state.running) {
+    if (state.running || state.xyBusy) {
       try {
         await apiRequest("/spectrum/stop_acquire", "POST", {});
       } catch (_error) {
         // The acquisition request will surface any backend stop failure.
       }
     }
-    if (el.runTitle) el.runTitle.textContent = "Stopped";
-    if (el.runMeta) el.runMeta.textContent = "Stop requested";
+    if (el.runTitle && (state.running || state.xyBusy)) el.runTitle.textContent = "Stop requested";
+    if (el.runMeta) el.runMeta.textContent = state.xyBusy ? "XY cancellation requested; an already dispatched native move may still complete. Check VistaScan." : "Stop requested; awaiting confirmation";
     render();
   }
 
@@ -1245,6 +1477,15 @@
   el.release?.addEventListener("click", releaseAddon);
   el.validate?.addEventListener("click", validateReadoutChannels);
   el.acquire?.addEventListener("click", startAcquire);
+  document.getElementById("spectrumCheckSafety")?.addEventListener("click", () => checkSafety({recoverXY: true}));
+  document.getElementById("spectrumOpenFolder")?.addEventListener("click", openDataFolder);
+  document.addEventListener("plan-changed", renderConnection);
+  document.addEventListener("xy-operation-state", event => {
+    state.xyBusy = event.detail.busy;
+    window.DELAYLIM_SPECTRUM_BUSY = state.running || state.xyBusy;
+    renderConnection();
+    if (!state.xyBusy) checkSafety();
+  });
   el.stop?.addEventListener("click", stopAcquire);
   el.exportCsv?.addEventListener("click", exportCsv);
   el.normalize?.addEventListener("change", schedulePlotRender);
@@ -1267,4 +1508,6 @@
   window.addEventListener("beforeunload", saveReadoutChannels);
   loadStoredReadoutChannels();
   render();
+  // Synchronize an existing bridge after a page reload without reconnecting hardware.
+  checkSafety();
 })();
