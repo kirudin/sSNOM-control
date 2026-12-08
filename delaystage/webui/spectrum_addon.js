@@ -34,6 +34,8 @@
   };
 
   const el = {
+    pointTab: document.getElementById("pointSpectrumTab"),
+    lineTab: document.getElementById("lineSpectrumTab"),
     connect: document.getElementById("spectrumConnectButton"),
     release: document.getElementById("spectrumReleaseButton"),
     validate: document.getElementById("spectrumValidateButton"),
@@ -77,6 +79,20 @@
     delaySign: document.getElementById("delaySignInput"),
     currentMm: document.getElementById("currentMmValue"),
   };
+
+  const measurementTabs = [el.pointTab, el.lineTab].filter(Boolean);
+
+  function selectMeasurementTab(activeTab) {
+    if (!activeTab || activeTab.disabled) return;
+    measurementTabs.forEach((tab) => {
+      const selected = tab === activeTab;
+      tab.classList.toggle("active", selected);
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      const panel = document.getElementById(tab.getAttribute("aria-controls"));
+      if (panel) panel.hidden = !selected;
+    });
+  }
 
   function parseNumber(value, fallback = 0) {
     const parsed = Number(value);
@@ -532,6 +548,13 @@
   }
 
   function renderConnection() {
+    if (el.lineTab) {
+      if (state.running && el.lineTab.getAttribute("aria-selected") === "true") {
+        selectMeasurementTab(el.pointTab);
+        el.pointTab.focus();
+      }
+      el.lineTab.disabled = state.running;
+    }
     if (el.connectionText) el.connectionText.textContent = state.connected ? "Ready" : "Disconnected";
     if (el.connectionDetail) {
       if (!state.connected) {
@@ -1200,6 +1223,23 @@
     }
     render();
   }
+
+  measurementTabs.forEach((tab) => {
+    tab.addEventListener("click", () => selectMeasurementTab(tab));
+    tab.addEventListener("keydown", (event) => {
+      const enabledTabs = measurementTabs.filter((item) => !item.disabled);
+      const index = enabledTabs.indexOf(tab);
+      let nextTab;
+      if (event.key === "ArrowRight") nextTab = enabledTabs[(index + 1) % enabledTabs.length];
+      if (event.key === "ArrowLeft") nextTab = enabledTabs[(index + enabledTabs.length - 1) % enabledTabs.length];
+      if (event.key === "Home") nextTab = enabledTabs[0];
+      if (event.key === "End") nextTab = enabledTabs[enabledTabs.length - 1];
+      if (!nextTab) return;
+      event.preventDefault();
+      selectMeasurementTab(nextTab);
+      nextTab.focus();
+    });
+  });
 
   el.connect?.addEventListener("click", connectAddon);
   el.release?.addEventListener("click", releaseAddon);

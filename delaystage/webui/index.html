@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Delay Stage Control</title>
-    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./style.css?v=line-image-1" />
   </head>
   <body>
     <div class="ambient ambient-a"></div>
@@ -314,13 +314,13 @@
             <h2>Time-resolved Spectrum</h2>
             <p class="spectrum-subtitle">Delay-stage based add-on module for VistaScan spectrum acquisition</p>
           </div>
-          <div class="spectrum-tabs">
-            <button class="spectrum-tab active" type="button">Spectrum</button>
-            <button class="spectrum-tab" type="button" disabled>Hyperspectral later</button>
+          <div class="spectrum-tabs" role="tablist" aria-label="Measurement mode">
+            <button class="spectrum-tab active" id="pointSpectrumTab" type="button" role="tab" aria-selected="true" aria-controls="pointSpectrumPanel">Spectrum</button>
+            <button class="spectrum-tab" id="lineSpectrumTab" type="button" role="tab" aria-selected="false" aria-controls="lineSpectrumPanel" tabindex="-1">Line Spectroscopy</button>
           </div>
         </div>
 
-        <div class="spectrum-layout">
+        <div class="spectrum-layout" id="pointSpectrumPanel" role="tabpanel" aria-labelledby="pointSpectrumTab">
           <aside class="spectrum-side">
             <div class="spectrum-card">
               <div class="section-title"><h3>MVI add-on</h3></div>
@@ -421,10 +421,29 @@
             </div>
           </aside>
         </div>
+        <section class="spectrum-card" id="lineSpectrumPanel" role="tabpanel" aria-labelledby="lineSpectrumTab" tabindex="0" hidden>
+          <div class="line-image-controls">
+            <button id="lineOpenFolder" class="btn secondary" type="button">Open VistaScan folder</button>
+            <input id="lineFolderInput" type="file" webkitdirectory multiple hidden />
+            <label class="line-image-field">
+              <span>Scan file</span>
+              <select id="lineScanFile" disabled><option value="">No scan loaded</option></select>
+            </label>
+            <label class="line-image-field">
+              <span>Image channel</span>
+              <select id="lineImageChannel" disabled><option value="">No channel loaded</option></select>
+            </label>
+          </div>
+          <p class="spectrum-note line-image-status" id="lineImageStatus" role="status">Select a VistaScan save folder to preview a scan.</p>
+          <div class="line-image-preview" id="lineImagePreview" hidden>
+            <canvas id="lineImageCanvas" role="img" aria-label="VistaScan channel preview"></canvas>
+          </div>
+        </section>
       </section>
     </div>
 
     <script src="./script.js"></script>
-    <script src="./spectrum_addon.js"></script>
+    <script src="./spectrum_addon.js?v=line-image-1"></script>
+    <script src="./line_image_preview.js"></script>
   </body>
 </html>

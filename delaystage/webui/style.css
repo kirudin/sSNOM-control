@@ -1322,6 +1322,12 @@ body.dark-theme .preset-item {
   color: var(--muted);
   font-size: 0.68rem;
   font-weight: 700;
+  cursor: pointer;
+}
+
+body.dark-theme .spectrum-tab:not(.active) {
+  background: rgba(18, 26, 40, 0.88);
+  color: var(--text);
 }
 
 .spectrum-tab.active {
@@ -1332,6 +1338,55 @@ body.dark-theme .preset-item {
 
 .spectrum-tab:disabled {
   opacity: 0.6;
+  cursor: default;
+}
+
+.spectrum-addon [role="tabpanel"][hidden] {
+  display: none;
+}
+
+.line-image-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.line-image-field {
+  display: grid;
+  gap: 4px;
+  width: min(220px, 100%);
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.line-image-field select {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background-color: var(--glass-strong);
+  color: var(--text);
+}
+
+.line-image-status {
+  overflow-wrap: anywhere;
+}
+
+.line-image-preview {
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0f1828;
+}
+
+.line-image-preview canvas {
+  display: block;
+  width: min(100%, 480px, calc(480px * var(--scan-aspect, 1)));
+  height: auto;
+  margin-inline: auto;
 }
 
 .spectrum-layout {
