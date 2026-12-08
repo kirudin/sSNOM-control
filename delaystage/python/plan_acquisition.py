@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from measurement_safety import SafetyError, stage_status_safe, validate_plan
-from xy_motion import distance, validate_move_scope
+from xy_motion import distance, validate_move_target
 
 
 class PlanAcquisition:
@@ -78,10 +78,8 @@ class PlanAcquisition:
             if errors:
                 raise SafetyError(f"Readout validation failed: {errors}")
             context = o.xy.context(scan)
-            previous = context["position"]
-            for index, target in enumerate(plan["positions"]):
-                validate_move_scope(scan["geometry"], previous, target, allow_entry=index == 0)
-                previous = target
+            for target in plan["positions"]:
+                validate_move_target(scan["geometry"], target)
             source_context = dict(o._get_save_context_unlocked())
             output_dir = Path(source_context["save_dir"]) / f"{source_context['base']}_{self.status['id']}"
             output_dir.mkdir(exist_ok=False)

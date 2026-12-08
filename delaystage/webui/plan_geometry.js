@@ -11,6 +11,21 @@
   function pointCount(shape) {
     return shape.type === "point" ? 1 : shape.type === "line" ? shape.count : shape.nx * shape.ny;
   }
+  function constrainedEndpoint(g, type, anchor, pointer) {
+    const du = pointer.u - anchor.u, dv = pointer.v - anchor.v;
+    const width = g.x_range_um, height = g.y_range_um;
+    if (type === "line") {
+      return Math.abs(du * width) >= Math.abs(dv * height)
+        ? {u: pointer.u, v: anchor.v} : {u: anchor.u, v: pointer.v};
+    }
+    if (type !== "grid") return {...pointer};
+    const sx = du < 0 ? -1 : 1, sy = dv < 0 ? -1 : 1;
+    // Clip both dimensions together so the physical square stays inside the image.
+    const size = Math.min(Math.max(Math.abs(du * width), Math.abs(dv * height)),
+      (sx > 0 ? 1 - anchor.u : anchor.u) * width,
+      (sy > 0 ? 1 - anchor.v : anchor.v) * height);
+    return {u: clamp(anchor.u + sx * size / width), v: clamp(anchor.v + sy * size / height)};
+  }
   function points(shape) {
     if (shape.type === "point") return [shape.a];
     const out = [];
@@ -64,7 +79,7 @@
     return { u: .5 + (dx * Math.cos(a) + dy * Math.sin(a)) / g.x_range_um,
       v: .5 - (-dx * Math.sin(a) + dy * Math.cos(a)) / g.y_range_um };
   }
-  const api = { clamp, scannerPosition, imagePosition, pointCount, points, translate, dimensions, sameScanFrame };
+  const api = { clamp, scannerPosition, imagePosition, pointCount, constrainedEndpoint, points, translate, dimensions, sameScanFrame };
   if (typeof module !== "undefined") module.exports = api;
   else root.PlanGeometry = api;
 })(globalThis);

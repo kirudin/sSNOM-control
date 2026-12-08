@@ -55,7 +55,8 @@
     $("planNxField").hidden = $("planNyField").hidden = mode !== "grid";
     $("planHelp").textContent = mode === "point"
       ? "Click to add; drag to reposition."
-      : `Drag to draw a ${mode}; handles resize.`;
+      : mode === "line" ? "Drag to draw; handles resize. Shift: horizontal / vertical."
+      : "Drag to draw; handles resize. Shift: square (um).";
   }
   function select(index) {
     selected = index;
@@ -231,7 +232,7 @@
       if (total() + G.pointCount(s) > 5000) { $("planHelp").textContent = "Limit: 5000 planned positions."; return; }
       shapes.push(s); selected = shapes.length - 1;
     }
-    drag = { before, pointer: event.pointerId, start: p, original: copy(shapes[selected]), handle: found?.handle ?? -1, create: !found };
+    drag = { before, pointer: event.pointerId, start: p, last: p, original: copy(shapes[selected]), handle: found?.handle ?? -1, create: !found };
     overlay.setPointerCapture(event.pointerId); refreshList(); schedule();
   });
   overlay.addEventListener("pointermove", event => {
@@ -239,7 +240,18 @@
     const p = position(event), xy = G.scannerPosition(scan.geometry, p.u, p.v);
     $("lineScannerXY").textContent = `Scanner X ${xy.x.toFixed(3)} um | Y ${xy.y.toFixed(3)} um | Scan angle ${scan.geometry.angle_deg} deg`;
     if (!drag || drag.pointer !== event.pointerId) return;
+    updateDrag(p, event.shiftKey);
+  });
+  function updateDrag(pointer, constrain) {
+    if (!drag || !ready || busy) return;
+    drag.last = pointer;
     const s = copy(drag.original);
+    let p = pointer;
+    if (constrain && s.b && (drag.create || drag.handle >= 0)) {
+      const anchor = drag.create ? s.a : s.type === "grid"
+        ? handles(s)[(drag.handle + 2) % 4] : drag.handle === 0 ? s.b : s.a;
+      p = G.constrainedEndpoint(scan.geometry, s.type, anchor, pointer);
+    }
     if (drag.create) {
       if (s.b) s.b = p; else s.a = p;
     } else if (drag.handle >= 0) {
@@ -254,9 +266,10 @@
       schedule(); return;
     }
     shapes[selected] = s; schedule();
-  });
+  }
   overlay.addEventListener("pointerup", event => {
     if (!drag || drag.pointer !== event.pointerId) return;
+    updateDrag(position(event), event.shiftKey);
     const s = shapes[selected], r = overlay.getBoundingClientRect();
     const dx = s.b ? Math.abs(s.a.u - s.b.u) * r.width : 0;
     const dy = s.b ? Math.abs(s.a.v - s.b.v) * r.height : 0;
@@ -276,9 +289,13 @@
     remember(save()); shapes.splice(selected, 1); selected = -1; refreshList(); schedule();
   }
   overlay.addEventListener("keydown", e => {
+    if (e.key === "Shift" && drag) { e.preventDefault(); updateDrag(drag.last, true); }
     if (e.key === "Escape") cancel();
     if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+  });
+  overlay.addEventListener("keyup", e => {
+    if (e.key === "Shift" && drag) updateDrag(drag.last, false);
   });
   document.querySelectorAll("[data-plan-tool]").forEach(button => button.addEventListener("click", () => {
     selected = -1; selectedPoint = null; setMode(button.dataset.planTool); refreshList(); schedule();

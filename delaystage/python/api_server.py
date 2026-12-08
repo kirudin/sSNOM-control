@@ -659,7 +659,7 @@ class SpectrumAddonState:
             except Exception as exc:
                 reasons.append(str(exc))
         can_move = safety["allowed"] and context is not None
-        reasons.append("Targets must be inside the saved scan; initial entry from outside is allowed." if can_move else "Selected-point move is blocked.")
+        reasons.append("Targets must be inside the saved scan; travel paths are not constrained to the image." if can_move else "Selected-point move is blocked.")
         return {**plan, "scan_id": scan["id"], "safety": safety, "can_execute": can_move,
                 "can_move_selected": can_move, "scope": "saved_scan_targets", "context": context, "reasons": reasons}
 

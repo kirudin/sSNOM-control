@@ -42,6 +42,12 @@ set-wide visibility and per-axis set offsets.
   can be reversed with Undo; no confirmation popup is shown.
 - A plan can contain multiple points, lines and grids, up to 5000 positions.
   Dense plans omit overlaid number labels; the coordinate list retains them.
+- Hold Shift while drawing or resizing a line to snap to the image's horizontal
+  or vertical axis (not the global scanner axes). For a grid, Shift makes physical
+  width and height equal in micrometers, including on non-square scans. The opposite
+  endpoint/corner stays fixed; image boundaries limit both square dimensions
+  together. Shift can be pressed/released during a drag. Whole-shape translation,
+  point counts and acquisition behavior are unchanged.
 
 Scanner coordinates use the header's center, independent X/Y ranges and scan
 angle. Image Y is inverted before the rotation. Physical positioning must still
@@ -70,12 +76,11 @@ the newly loaded scan ID even when its plan was retained.
    bounded wait). This verifies SDK readback, not an independent position sensor.
 
 All planned targets must be **inside the loaded saved scan area**. The current
-position may be outside: the user-authorized initial move to point 1 permits
-entry without requiring the whole entry path to lie in the image. This exception
-is held in the server's single-use preparation token, not accepted from clients.
-Later moves retain the conservative axis-aligned envelope check inside the
-rotated scan rectangle, covering either X/Y movement order. Unexpected drift
-outside after entry stops the Plan rather than enabling another entry exception.
+position may be outside. The axis-aligned move-envelope check has been removed:
+the saved image constrains destinations, not the SDK's travel path. Intermediate
+motion is not guaranteed to stay within the rotated image rectangle. Scan-angle
+coordinate conversion is unchanged. Unexpected drift after acquisition still
+stops the Plan; removing the path check does not bypass arrival verification.
 Arrival must be inside the image, within 0.01 um of the target, and stable before
 acquisition. Configured hardware limits still apply to targets and now also to
 current/readback coordinates. The image is not a hardware travel-limit map.
@@ -130,9 +135,10 @@ and shell errors are shown inline. Client-supplied filesystem paths are not acce
 - The server holds the exclusive command lock across all positions. Each point
   performs checked XY movement, settled readback, the existing delay sweep, then
   immediate spectrum saving. The next move is never issued before this finishes.
-- Strict scan-id, live geometry/scanner, idle-scan, stage status and scan-area path
-  checks run before execution. All route envelopes (except initial outside entry) are checked before the first
-  movement; live checks repeat for each point. Failed/unknown scan state blocks.
+- Strict scan-id, live geometry/scanner, idle-scan, stage status and target-area
+  checks run before execution. All targets are checked before the first movement;
+  live checks repeat for each point. Failed/unknown scan state blocks. Travel-path
+  envelopes are not checked against the saved image.
 - A Stop request survives transitions between move and sweep. Errors, changed
   scan identity/folder, partial acquisitions and unconfirmed motion stop the plan
   without executing remaining positions. No automatic return or resume is made.

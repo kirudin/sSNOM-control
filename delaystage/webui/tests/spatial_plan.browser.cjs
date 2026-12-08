@@ -76,6 +76,34 @@ const root = path.resolve(__dirname, '..');
     }
     async function click(u,v) { await move(u,v); await page.mouse.down(); await page.mouse.up(); }
     async function drag(a,b) { await move(...a); await page.mouse.down(); await move(...b); await page.mouse.up(); }
+    const shape=()=>page.evaluate(()=>window.DELAYLIM_GET_PLAN()?.shapes[0]);
+    const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`);
+    await page.locator('[data-plan-tool="line"]').click();
+    await page.keyboard.down('Shift');
+    await drag([.2,.2],[.7,.35]);
+    await page.keyboard.up('Shift');
+    let s=await shape(); near(s.a.v,s.b.v);
+    // Modifier changes during a held drag take effect even without a pointer move.
+    await move(s.b.u,s.b.v); await page.mouse.down(); await move(.25,.8);
+    await page.keyboard.down('Shift');
+    s=await shape(); near(s.a.u,s.b.u);
+    await page.keyboard.up('Shift');
+    s=await shape(); assert.ok(Math.abs(s.a.u-s.b.u)>.01);
+    await page.keyboard.down('Shift'); await page.mouse.up(); await page.keyboard.up('Shift');
+    s=await shape(); near(s.a.u,s.b.u);
+    await page.locator('#planClear').click();
+    await page.locator('[data-plan-tool="grid"]').click();
+    await page.keyboard.down('Shift'); await drag([.25,.25],[.5,.5]); await page.keyboard.up('Shift');
+    const square=async()=>{const q=await shape();near(Math.abs(q.b.u-q.a.u)*8,Math.abs(q.b.v-q.a.v)*4);return q;};
+    s=await square();
+    await page.keyboard.down('Shift');
+    await drag([s.b.u,s.a.v],[.7,.1]);
+    await page.keyboard.up('Shift');
+    await square();
+    await page.locator('#planUndo').click();
+    assert.deepEqual(await shape(),s);
+    await page.locator('#planClear').click();
+    await page.locator('[data-plan-tool="point"]').click();
     await click(.2,.2);
     assert.match(await summary(), /^1 positions/);
     const before = await page.locator('.plan-position').innerText();

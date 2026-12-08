@@ -1,4 +1,4 @@
-"""Checked XY moves to saved-scan targets, allowing initial entry from outside."""
+"""Checked XY moves to saved-scan targets, without constraining the travel path."""
 import math
 import json
 import os
@@ -23,19 +23,10 @@ def distance(a, b):
     return math.hypot(a["x_um"] - b["x_um"], a["y_um"] - b["y_um"])
 
 
-def move_envelope_inside(g, a, b):
-    # Do not assume the SDK interpolates X/Y synchronously. Cover either axis order.
-    return all(inside_scan(g, {"x_um": x, "y_um": y})
-               for x in (a["x_um"], b["x_um"]) for y in (a["y_um"], b["y_um"]))
-
-
-def validate_move_scope(g, current, target, *, allow_entry=False):
+def validate_move_target(g, target):
+    # The saved image bounds constrain destinations, not the SDK's XY trajectory.
     if not inside_scan(g, target):
         raise SafetyError("Target is outside the saved scan.")
-    if allow_entry and not inside_scan(g, current):
-        return
-    if not move_envelope_inside(g, current, target):
-        raise SafetyError("Move envelope crosses the rotated scan boundary. Only the initial entry may start outside.")
 
 
 def scan_context(scan, raw):
@@ -103,14 +94,13 @@ class XYMotion:
         if self.owner._should_stop():
             raise SafetyError("XY preparation was cancelled.")
         target = dict(plan["positions"][index])
-        allow_entry = index == 0 and not context["inside_scan"]
-        validate_move_scope(scan["geometry"], context["position"], target, allow_entry=allow_entry)
+        validate_move_target(scan["geometry"], target)
         token = secrets.token_urlsafe(24)
         self.prepared = {"token": token, "expires": time.monotonic() + 30, "scan": scan, "context": context,
-                         "target": target, "allow_entry": allow_entry}
+                         "target": target}
         return {"token": token, "expires_in_s": 30, "position_index": index, "current": context["position"], "target": target,
                 "distance_um": distance(context["position"], target), "tolerance_um": self.tolerance_um,
-                "settling_ms": self.settling_s * 1000, "scope": "saved_scan_targets", "entry_from_outside": allow_entry}
+                "settling_ms": self.settling_s * 1000, "scope": "saved_scan_targets", "entry_from_outside": not context["inside_scan"]}
 
     def execute(self, token, scan, confirm):
         prepared, self.prepared = self.prepared, None
@@ -128,8 +118,7 @@ class XYMotion:
                 raise SafetyError("Scanner moved after confirmation. Prepare the move again.")
             if context["raw_to_um"] != prepared["context"]["raw_to_um"]:
                 raise SafetyError("Scanner coordinate conversion changed.")
-            validate_move_scope(scan["geometry"], context["position"], prepared["target"],
-                                allow_entry=prepared["allow_entry"])
+            validate_move_target(scan["geometry"], prepared["target"])
             if self.owner._should_stop():
                 raise SafetyError("XY move cancelled before command dispatch.")
             vs = self.owner._require_vistascan()

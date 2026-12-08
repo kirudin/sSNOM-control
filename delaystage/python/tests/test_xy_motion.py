@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from api_server import SpectrumAddonState
 from measurement_safety import SafetyError
-from xy_motion import inside_scan, scan_context, move_envelope_inside
+from xy_motion import inside_scan, scan_context
 
 
 class XYTests(unittest.TestCase):
@@ -79,12 +79,11 @@ class XYTests(unittest.TestCase):
         self.assertTrue(o.xy.unconfirmed)
         v.SetScannerPosition.assert_not_called()
 
-    def test_first_point_allows_entry_but_later_points_do_not(self):
+    def test_target_check_does_not_restrict_entry_to_first_point(self):
         o,s,p,v=self.fixture()
         v.GetScannerPosition.return_value={'x':20e-6,'y':0.}
         p['positions'].append({'x_um':0.,'y_um':0.})
-        with self.assertRaises(SafetyError): o.xy.prepare(s,p,1)
-        prepared=o.xy.prepare(s,p,0)
+        prepared=o.xy.prepare(s,p,1)
         self.assertTrue(prepared['entry_from_outside'])
         result=o.xy.execute(prepared['token'],s,True)
         self.assertEqual(result['phase'],'done')
@@ -113,11 +112,21 @@ class XYTests(unittest.TestCase):
         v.SetScannerPosition.assert_not_called()
         self.assertFalse(o.xy.unconfirmed)
 
-    def test_rotated_boundary_checks_path_envelope_not_only_endpoints(self):
+    def test_rotated_boundary_allows_interior_targets_despite_envelope(self):
+        o,s,p,v=self.fixture()
         g={'x_center_um':0.,'y_center_um':0.,'x_range_um':8.,'y_range_um':2.,'angle_deg':45.}
         a,b={'x_um':-2.,'y_um':-2.},{'x_um':2.,'y_um':2.}
         self.assertTrue(inside_scan(g,a)); self.assertTrue(inside_scan(g,b))
-        self.assertFalse(move_envelope_inside(g,a,b))
+        self.assertFalse(inside_scan(g,{'x_um':a['x_um'],'y_um':b['y_um']}))
+        s['geometry']=g
+        v.GetScanParameter_Angle.return_value=math.radians(45.)
+        v.GetScannerPosition.return_value={'x':-2e-6,'y':-2e-6}
+        p['positions']=[b]
+        prepared=o.xy.prepare(s,p,0)
+        result=o.xy.execute(prepared['token'],s,True)
+        self.assertEqual(result['phase'],'done')
+        self.assertEqual(result['position'],b)
+        v.SetScannerPosition.assert_called_once_with({'x':2e-6,'y':2e-6})
 
     def test_confirm_expiry_changed_scan_or_current_position_blocks(self):
         for changed in ('confirm','expiry','scan','current'):
