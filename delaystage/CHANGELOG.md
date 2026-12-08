@@ -1,5 +1,16 @@
 # Delaylim Release History
 
+## Unreleased
+
+- Remove the conservative XY move-envelope check against the rotated scan image.
+  Targets must still be inside the image. Scan-id/angle checks, scan-idle interlock,
+  configured hardware limits, settled arrival and post-acquisition drift checks
+  remain in place. Intermediate travel is not guaranteed to stay inside the image.
+- Shift-drag snaps Line creation/endpoint edits to horizontal or vertical scan-image
+  axes, and Grid creation/corner edits to a physical square in micrometers.
+  Releasing Shift restores free sizing; grid point counts and scanner angle remain
+  unchanged. Square sizing clips both dimensions together at image boundaries.
+
 ## v2.1.0 - 2026-12-08
 
 ### Added

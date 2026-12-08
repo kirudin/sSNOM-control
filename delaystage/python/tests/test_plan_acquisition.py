@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 import tempfile
 import threading
@@ -150,6 +151,17 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(record['initial_position'],{'x_um':20.,'y_um':0.})
         self.assertFalse(o.xy.unconfirmed)
 
+    def test_rotated_plan_completes_without_axis_aligned_envelope_check(self):
+        o,s,v,a,p,calls=self.fixture()
+        s['geometry'].update(y_range_um=2.,angle_deg=45.)
+        v.GetScanParameter_Angle.return_value=math.radians(45.)
+        p['shapes']=[{'type':'line','a':{'u':.1,'v':.5},'b':{'u':.9,'v':.5},'count':2}]
+        result=o.plan.run(a,p)
+        self.assertEqual(result['phase'],'done',result)
+        self.assertEqual(result['completed'],2)
+        self.assertEqual(v.SetScannerPosition.call_count,2)
+        self.assertEqual(len(calls),2)
+
     def test_entry_still_rejects_plan_points_outside_image(self):
         o,s,v,a,p,calls=self.fixture()
         v.GetScannerPosition.return_value={'x':20e-6,'y':0.}
@@ -261,10 +273,17 @@ class PlanTests(unittest.TestCase):
             self.assertNotEqual(result['phase'],'done')
             self.assertEqual(v.SetScannerPosition.call_count,1)
 
-    def test_bad_route_or_save_failure_blocks_before_move(self):
-        for fault in ('route','save'):
+    def test_image_corner_to_corner_plan_is_allowed(self):
+        o,s,v,a,p,calls=self.fixture()
+        p['shapes']=[{'type':'line','a':{'u':0,'v':0},'b':{'u':1,'v':1},'count':2}]
+        result=o.plan.run(a,p)
+        self.assertEqual(result['phase'],'done',result)
+        self.assertEqual(v.SetScannerPosition.call_count,2)
+
+    def test_outside_target_or_save_failure_blocks_before_move(self):
+        for fault in ('target','save'):
             o,s,v,a,p,calls=self.fixture()
-            if fault=='route': p['shapes']=[{'type':'line','a':{'u':0,'v':0},'b':{'u':1,'v':1},'count':2}]
+            if fault=='target': p['shapes']=[{'type':'line','a':{'u':0,'v':0},'b':{'u':1.1,'v':1},'count':2}]
             else: o._get_save_context_unlocked.return_value['save_dir']+='\\missing'
             result=o.plan.run(a,p)
             self.assertEqual(result['phase'],'error')

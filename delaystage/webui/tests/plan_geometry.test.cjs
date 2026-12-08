@@ -2,6 +2,24 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const G = require('../plan_geometry.js');
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-10, `${a} != ${b}`);
+test('Shift line snaps to scan-image axes using physical distances', () => {
+  const g={x_range_um:8,y_range_um:4,angle_deg:156};
+  const a={u:.5,v:.5};
+  assert.deepEqual(G.constrainedEndpoint(g,'line',a,{u:.7,v:.8}),{u:.7,v:.5});
+  assert.deepEqual(G.constrainedEndpoint(g,'line',a,{u:.55,v:.1}),{u:.5,v:.1});
+  assert.deepEqual(a,{u:.5,v:.5});
+});
+test('Shift grid stays physically square in every direction and at boundaries', () => {
+  const g={x_range_um:15,y_range_um:8,angle_deg:336};
+  for(const a of [{u:.5,v:.5},{u:.05,v:.95}]) {
+    for(const p of [{u:0,v:0},{u:1,v:0},{u:0,v:1},{u:1,v:1}]) {
+      const b=G.constrainedEndpoint(g,'grid',a,p);
+      const d=G.dimensions(g,{type:'grid',a,b,nx:3,ny:7});
+      near(d.width,d.height);
+      assert.ok(b.u>=0&&b.u<=1&&b.v>=0&&b.v<=1);
+    }
+  }
+});
 test('allocation-free point counts match generated points up to the plan limit', () => {
   const a={u:.1,v:.2}, b={u:.8,v:.9};
   const shapes=[{type:'point',a},{type:'line',a,b,count:2},{type:'line',a,b,count:5000},
