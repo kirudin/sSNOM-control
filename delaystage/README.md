@@ -17,8 +17,9 @@ Delay Stage Control is a web-based UI plus Python RS232 API for a Limotion delay
 
 ## Current Version
 
-- App version: `v2.0 delaylim`
-- Latest update: `2026.06.04`
+- App version: `v2.1.0 delaylim`
+- Latest update: `2026.12.08`
+- Release history: [CHANGELOG.md](CHANGELOG.md)
 
 ## Main Features
 
@@ -34,6 +35,13 @@ Delay Stage Control is a web-based UI plus Python RS232 API for a Limotion delay
 - Stage schematic right-click move-to-position menu
 - Messages, alarms, and limit LEDs
 - Bright / Dark theme toggle
+- Spectrum and Map / Plan tabs with shared readout and acquisition controls
+- Latest saved MVI image/channel loading with calibrated scan-angle coordinates
+- Drag-to-edit point, line and serpentine-grid plans; sequential XY/spectrum acquisition
+- Per-Plan directory containing point spectrum TXT files and `plan.json`
+- Show tip read-only position refresh and MVI data-directory shortcut
+- Measured sampling-capacity estimate without changing user-entered curve points
+- Scan/motion interlocks and explicit read-only recovery via Ready to map
 
 ## Development Notes
 
@@ -45,3 +53,8 @@ Delay Stage Control is a web-based UI plus Python RS232 API for a Limotion delay
 ## Manual
 
 See [docs/USER_MANUAL.md](docs/USER_MANUAL.md).
+
+For spatial acquisition, safety behavior and tests, see
+[docs/SPATIAL_PLAN.md](docs/SPATIAL_PLAN.md). Stop scanning and measurement before
+restarting the API to apply backend updates. A browser refresh alone does not
+reload Python code. Browser closure does not stop a server-owned Plan.

@@ -10,9 +10,9 @@ Integrated control software workspace for s-SNOM hardware modules.
 
 ## Current Status
 
-- Delay stage module: functional control prototype.
+- Delay stage module: v2.1.0 delaylim (2026-12-08), with VistaScan-linked Spectrum and Map / Plan acquisition.
 - HF2LI module: v0.3 prototype for LabOne readout and signal reconstruction.
-- VistaScan/MVI integration: initial connection test notebook.
+- VistaScan/MVI integration: measurement integration in `delaystage/`; scripting experiments in `MVI/`.
 
 ## Notes
 
