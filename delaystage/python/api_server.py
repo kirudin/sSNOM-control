@@ -17,7 +17,8 @@ import serial
 from serial.tools import list_ports
 
 from line_scan import read_channel, read_saved_scan
-from measurement_safety import BoundedRead, ScanInterlock, SafetyError, stage_status_safe, validate_plan
+from measurement_safety import (BoundedRead, ScanInterlock, SafetyError, stage_status_safe, validate_plan,
+                                MAX_LINE_POINTS, MAX_GRID_AXIS, MAX_PLAN_POSITIONS)
 from xy_motion import XYMotion
 from plan_acquisition import PlanAcquisition
 from limotion_controller import (
@@ -393,6 +394,9 @@ class SpectrumAddonState:
         self.scan_interlock = ScanInterlock(lambda: self.vista_read.call(lambda: self._require_vistascan().IsScannerScanning()), timeout_s=1.1)
         self.xy = XYMotion(self)
         self.plan = PlanAcquisition(self)
+        self.server_id = f"server-{time.time_ns()}"
+        self.recovery_job = None
+        self.single_job = None
         self.status = {
             "acquiring": False,
             "phase": "idle",
@@ -612,12 +616,49 @@ class SpectrumAddonState:
             return {
                 **self.status,
                 "sampling_estimate": self.sampling_estimate,
+                "server_id": self.server_id,
+                "recovery_job": self.recovery_job,
+                "single_job": ({k: v for k, v in self.single_job.items() if k != "result"}
+                               if self.single_job else None),
+                "plan_capabilities": {"repeat": True, "definition_version": 1, "manifest_version": 3,
+                                      "max_line_points": MAX_LINE_POINTS, "max_grid_axis": MAX_GRID_AXIS,
+                                      "max_positions": MAX_PLAN_POSITIONS},
                 "acquiring": self.acquiring or self.plan.running,
                 "stop_requested": self.stop_requested,
                 "stop_unconfirmed": self.stop_unconfirmed,
                 "xy": {**self.xy.status, "running": self.xy.running, "unconfirmed": self.xy.unconfirmed},
                 "plan": self.plan.snapshot(plan_after),
             }
+
+    def recovery_snapshot(self, job_id):
+        # No SDK/serial reads and no command lock: reconnecting must not compete with acquisition.
+        with self.lock:
+            if not self.recovery_job or self.recovery_job["id"] != job_id:
+                raise ValueError("Measurement changed. Refresh measurement status.")
+            if self.recovery_job["kind"] == "plan":
+                return {"job": dict(self.recovery_job), "context": self.plan.recovery_context}
+            return {"job": dict(self.recovery_job), "context": dict(self.single_job)}
+
+    def run_single(self, app, payload):
+        with self.lock:
+            job_id = f"spectrum-{time.time_ns()}"
+            self.recovery_job = {"kind": "single", "id": job_id}
+            self.single_job = {"id": job_id, "request_id": str(payload.get("request_id", "")),
+                               "running": True, "settings": dict(payload.get("settings") or {}),
+                               "channels": self._clean_channels(payload.get("channels") or []),
+                               "created_at": datetime.now().isoformat(timespec="seconds"), "result": None}
+        try:
+            result = self.acquire_spectrum(app, payload)
+            with self.lock:
+                self.single_job["result"] = result
+            return result
+        except Exception as exc:
+            with self.lock:
+                self.single_job["error"] = str(exc)
+            raise
+        finally:
+            with self.lock:
+                self.single_job["running"] = False
 
     def request_stop(self) -> dict:
         with self.lock:
@@ -1186,7 +1227,15 @@ class SpectrumAddonState:
                 raise ValueError("Spectrum rows are empty.")
 
             context = save_context or self._get_save_context_unlocked()
-            output_path = self._next_spectrum_path(context)
+            if save_context and "plan_filename" in save_context:
+                name = save_context["plan_filename"]
+                if not re.fullmatch(r"point\d+_repeat\d+\.txt", name):
+                    raise ValueError("Invalid Plan spectrum filename.")
+                output_path = Path(context["save_dir"]) / name
+                if output_path.exists():
+                    raise FileExistsError("Plan spectrum already exists; refusing to overwrite it.")
+            else:
+                output_path = self._next_spectrum_path(context)
             tmp_path = output_path.with_name(output_path.name + ".tmp")
 
             header = ["Delay (ps)", "Position (um)"]
@@ -1204,6 +1253,10 @@ class SpectrumAddonState:
                 f";Plan ID : {self._format_header_value(settings.get('plan_id', ''))}",
                 f";Plan point : {self._format_numeric_value(settings.get('plan_index'))}",
                 f";Plan total : {self._format_numeric_value(settings.get('plan_total'))}",
+                f";Plan sequence : {self._format_numeric_value(settings.get('plan_sequence'))}",
+                f";Plan repeat : {self._format_numeric_value(settings.get('plan_repeat_index'))}",
+                f";Plan repeat count : {self._format_numeric_value(settings.get('plan_repeat_count'))}",
+                f";Plan repeat mode : {self._format_header_value(settings.get('plan_repeat_mode', ''))}",
                 f";Plan scan ID : {self._format_header_value(settings.get('plan_scan_id', ''))}",
                 f";Plan target X (um) : {self._format_numeric_value(settings.get('plan_x_um'))}",
                 f";Plan target Y (um) : {self._format_numeric_value(settings.get('plan_y_um'))}",
@@ -1406,6 +1459,10 @@ class ApiHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/spectrum/recovery":
+                json_response(self, 200, {"ok": True, **SPECTRUM.recovery_snapshot(query.get("id", [""])[0])})
+                return
+
             if path == "/spectrum/safety":
                 json_response(self, 200, {"ok": True, "safety": SPECTRUM.safety_status()})
                 return
@@ -1565,7 +1622,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                     {
                         "ok": True,
                         "spectrum": SPECTRUM.snapshot(),
-                        "acquisition": SPECTRUM.acquire_spectrum(APP, body),
+                        "acquisition": SPECTRUM.run_single(APP, body),
                     },
                 )
                 return

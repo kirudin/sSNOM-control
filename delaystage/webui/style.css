@@ -1458,6 +1458,11 @@ body.dark-theme .plan-tool-row .btn[aria-pressed="true"] { background: #426fbd; 
 .plan-position.selected { background: #253c5b; border-color: #6d95c8; }
 .plan-position.move-target { border-color: #ffe39a; color: #ffe39a; }
 .plan-position:disabled { opacity: 0.5; cursor: default; }
+.plan-position-pager { display: flex; gap: 4px; align-items: center; margin: 5px 0; font-size: 0.65rem; }
+.plan-position-pager[hidden] { display: none; }
+.plan-position-pager input, .plan-position-pager button { min-width: 0; width: 26px; padding: 3px; background: #1b2b43; color: #e4eeff; border: 1px solid #6d95c8; border-radius: 4px; }
+.plan-position-pager input { width: 42px; }
+.plan-position-pager input:disabled, .plan-position-pager button:disabled { opacity: .5; }
 
 .spectrum-layout {
   display: grid;
@@ -1518,8 +1523,23 @@ body.dark-theme .plan-tool-row .btn[aria-pressed="true"] { background: #426fbd; 
 #lineSpectrumPanel .plan-count-row label:not([hidden]) { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: 5px; font-size: 0.7rem; }
 #lineSpectrumPanel .plan-count-row input { width: 48px; min-width: 0; box-sizing: border-box; font-size: 0.75rem; }
 #lineSpectrumPanel .plan-edit-row { margin-top: 7px; }
+#lineSpectrumPanel .plan-file-row { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 7px; }
+#lineSpectrumPanel .plan-repeat-row { display: flex; flex-wrap: nowrap; margin-top: 8px; }
+#lineSpectrumPanel .plan-repeat-row label { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
+#lineSpectrumPanel .plan-repeat-row select { min-width: 0; width: 100%; color: var(--text); background: var(--glass-strong); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px; }
+#lineSpectrumPanel .plan-repeat-row input { width: 45px; }
+#lineSpectrumPanel .plan-count-row input, #lineSpectrumPanel .plan-repeat-row input { appearance: textfield; }
+#lineSpectrumPanel .plan-count-row input::-webkit-inner-spin-button,
+#lineSpectrumPanel .plan-repeat-row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+#lineSpectrumPanel .plan-estimate { display: block; font-variant-numeric: tabular-nums; margin: 6px 0; }
+#planProgress { width: 100%; height: 5px; accent-color: #638de0; }
 #lineSpectrumPanel .plan-dimensions { display: block; white-space: pre-line; font-size: 0.67rem; line-height: 1.6; color: var(--text); font-variant-numeric: tabular-nums; margin: 5px 0; }
 #lineSpectrumPanel .plan-dimensions[hidden] { display: none; }
+#lineSpectrumPanel .plan-dimension-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin: 5px 0; }
+#lineSpectrumPanel .plan-dimension-inputs[hidden], #lineSpectrumPanel .plan-dimension-inputs label[hidden] { display: none; }
+#lineSpectrumPanel .plan-dimension-unit { grid-column: 1 / -1; font-size: 0.66rem; color: var(--muted); }
+#lineSpectrumPanel .plan-dimension-inputs label { min-width: 0; font-size: 0.67rem; color: var(--text); }
+#lineSpectrumPanel .plan-dimension-inputs input { display: block; box-sizing: border-box; width: 100%; min-width: 0; margin-top: 2px; padding: 4px 5px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--glass-strong); color: var(--text); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 #lineSpectrumPanel #planHelp { margin: 6px 0 0; font-size: 0.66rem; line-height: 1.4; }
 #lineSpectrumPanel #planSafety,
 #lineSpectrumPanel #planXYStatus { font-size: 0.66rem; line-height: 1.4; margin: 6px 0; overflow-wrap: anywhere; }

@@ -3,6 +3,11 @@ import math
 import threading
 import time
 
+MAX_LINE_POINTS = 500
+MAX_GRID_AXIS = 256
+MAX_PLAN_POSITIONS = 65536
+MAX_PLAN_SHAPES = 5000
+MAX_PLAN_REPEATS = 100
 
 class SafetyError(RuntimeError):
     pass
@@ -108,8 +113,8 @@ def validate_plan(scan, payload, limits=None):
     if not g or not all(math.isfinite(v) for v in g.values()):
         raise SafetyError("Scan geometry is unavailable.")
     shapes = payload.get("shapes")
-    if not isinstance(shapes, list) or not shapes or len(shapes) > 5000:
-        raise SafetyError("Plan must contain 1 to 5000 shapes.")
+    if not isinstance(shapes, list) or not shapes or len(shapes) > MAX_PLAN_SHAPES:
+        raise SafetyError(f"Plan must contain 1 to {MAX_PLAN_SHAPES} shapes.")
     points = []
 
     def anchor(value):
@@ -135,12 +140,12 @@ def validate_plan(scan, payload, limits=None):
         elif kind in ("line", "grid"):
             b = anchor(s.get("b"))
             if kind == "line":
-                n = count(s.get("count"), 200)
+                n = count(s.get("count"), MAX_LINE_POINTS)
                 if a == b:
                     raise SafetyError("Line has zero length.")
                 pts = [[a[k] + i / (n - 1) * (b[k] - a[k]) for k in (0, 1)] for i in range(n)]
             else:
-                nx, ny = count(s.get("nx"), 50), count(s.get("ny"), 50)
+                nx, ny = count(s.get("nx"), MAX_GRID_AXIS), count(s.get("ny"), MAX_GRID_AXIS)
                 if a[0] == b[0] or a[1] == b[1]:
                     raise SafetyError("Grid has zero area.")
                 pts = [[a[0] + i / (nx - 1) * (b[0] - a[0]), a[1] + j / (ny - 1) * (b[1] - a[1])]
@@ -148,8 +153,8 @@ def validate_plan(scan, payload, limits=None):
         else:
             raise SafetyError("Unsupported plan shape.")
         points.extend(pts)
-        if len(points) > 5000:
-            raise SafetyError("Plan exceeds 5000 positions.")
+        if len(points) > MAX_PLAN_POSITIONS:
+            raise SafetyError(f"Plan exceeds {MAX_PLAN_POSITIONS} positions.")
     angle = math.radians(g["angle_deg"])
     positions = []
     for u, v in points:

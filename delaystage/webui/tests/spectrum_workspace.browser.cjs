@@ -12,6 +12,7 @@ const root = path.resolve(__dirname,'..');
     let xyUnconfirmed = true, verifyFails = false, verifyCalls = 0, backendBusy = false;
     const openedFolders = [];
     let planStatus = null, planStopped = false, planCalls = 0, rejectPlan = false;
+    let supportsRepeat = true;
     const errors = [], requests = [];
     const dialogs = [];
     page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.dismiss(); });
@@ -30,18 +31,20 @@ const root = path.resolve(__dirname,'..');
         }
         else if(u.pathname==='/spectrum/safety') data.safety={allowed:scanning===false&&!xyUnconfirmed&&!backendBusy,scanning,xy_unconfirmed:xyUnconfirmed,xy_running:backendBusy,acquiring:false,stop_unconfirmed:false,reason:scanning?'VistaScan is scanning.':xyUnconfirmed?'XY completion is unconfirmed.':'VistaScan is idle.'};
         else if(u.pathname==='/spectrum/save_context') data.save_context={next_filename:'sample_delaylim_spectrum0001.txt'};
-        else if(u.pathname==='/spectrum/status') {data.spectrum={connected:true}; data.acquisition={acquiring:false,phase:'done',plan:planStatus,sampling_estimate:{channels,cycle_s:.1,sample_count:100}};}
+        else if(u.pathname==='/spectrum/status') {data.spectrum={connected:true}; data.acquisition={acquiring:false,phase:'done',plan:planStatus,plan_capabilities:supportsRepeat?{repeat:true}:undefined,sampling_estimate:{channels,cycle_s:.1,sample_count:100}};}
         else if(u.pathname==='/spectrum/stop_acquire') {planStopped=true; data.spectrum={stop_requested:true};}
         else if(u.pathname==='/spectrum/plan_acquire') {
           if (rejectPlan) return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({ok:false,error:'Unknown route'})});
           const body=req.postDataJSON();
           assert.equal(body.confirm,true); assert.equal(body.scan_id,scan.id); assert.equal(scanning,false);
+          assert.deepEqual(body.repeat,{mode:'plan',count:2});
           planCalls++; planStopped=false;
-          planStatus={id:`test-plan-${planCalls}`,request_id:body.request_id,running:true,phase:'moving',index:1,total:body.point_count,completed:0,message:'Moving',results:[]};
+          planStatus={id:`test-plan-${planCalls}`,request_id:body.request_id,running:true,phase:'moving',index:1,total:body.point_count*body.repeat.count,completed:0,message:'Moving',results:[],remaining_s:12,progress_percent:0};
           await new Promise(resolve=>setTimeout(resolve,700));
           const acquisition={channels,settings:body.settings,saved:{filename:`test_spectrum${planCalls}.txt`},rows:[{delay_ps:0,values:Object.fromEntries(channels.map(c=>[c,1])),valid:Object.fromEntries(channels.map(c=>[c,true]))}]};
-          planStatus={...planStatus,running:false,phase:planStopped?'stopped':'done',completed:planStopped?0:1,message:planStopped?'Stopped':'All planned spectra saved.',
-            results:planStopped?[]:[{index:1,acquisition}]};
+          planStatus={...planStatus,running:false,phase:planStopped?'stopped':'done',completed:planStopped?0:2,message:planStopped?'Stopped':'All planned spectra saved.',
+            elapsed_s:12,remaining_s:planStopped?null:0,progress_percent:planStopped?0:100,
+            results:planStopped?[]:[{index:1,point_index:1,repeat_index:1,acquisition},{index:2,point_index:1,repeat_index:2,acquisition}]};
           data.plan=planStatus;
         }
         else if(u.pathname==='/spectrum/validate_channels') data.validation={valid:true,results:channels.map(channel=>({channel,ok:true,value:1}))};
@@ -188,6 +191,11 @@ const root = path.resolve(__dirname,'..');
     assert.equal(await page.locator('#spectrumAcquireButton').isEnabled(),true);
     assert.equal(await page.locator('#spectrumCheckSafety').getAttribute('data-state'),'ready');
     assert.match(await page.locator('#spectrumMapReadyLed').getAttribute('class'),/connected/);
+    await page.locator('#planRepeatCount').fill('0');
+    assert.equal(await page.locator('#spectrumAcquireButton').isDisabled(),true);
+    await page.locator('#planRepeatCount').fill('2');
+    await page.selectOption('#planRepeatMode','plan');
+    assert.match(await page.locator('#planEstimate').innerText(),/2 spectra/);
     await page.locator('#spectrumAcquireButton').click();
     await page.waitForFunction(()=>document.getElementById('spectrumStopButton').disabled===false);
     assert.equal(await page.locator('#planTools').evaluate(el=>el.disabled),true);
@@ -197,6 +205,9 @@ const root = path.resolve(__dirname,'..');
     await page.waitForFunction(()=>!document.getElementById('spectrumAcquireButton').disabled);
     assert.equal(planCalls,1); assert.equal(acquireCount,2);
     assert.match(await page.locator('#spectrumCurveList').innerText(),/Point 001/);
+    assert.match(await page.locator('#spectrumCurveList').innerText(),/R2/);
+    assert.match(await page.locator('#planEstimate').innerText(),/2\/2 saved.*100%/);
+    assert.equal(await page.locator('#planProgress').evaluate(el=>el.value/el.max),1);
     await page.locator('#spectrumOpenFolder').click();
     await page.waitForFunction(()=>!document.getElementById('spectrumOpenFolder').disabled);
     assert.deepEqual(openedFolders,['current','current']);
@@ -206,6 +217,12 @@ const root = path.resolve(__dirname,'..');
     await page.waitForFunction(()=>document.getElementById('spectrumRunTitle').textContent==='Plan stopped');
     await page.waitForFunction(()=>!document.getElementById('spectrumAcquireButton').disabled);
     assert.equal(planCalls,2); assert.equal(planStopped,true);
+    supportsRepeat=false;
+    await page.locator('#spectrumAcquireButton').click();
+    await page.waitForFunction(()=>document.getElementById('spectrumRunTitle').textContent==='Server update required');
+    await page.waitForFunction(()=>!document.getElementById('spectrumAcquireButton').disabled);
+    assert.equal(planCalls,2);
+    supportsRepeat=true;
     rejectPlan=true;
     const stopsBefore=requests.filter(p=>p==='/spectrum/stop_acquire').length;
     await page.locator('#spectrumAcquireButton').click();

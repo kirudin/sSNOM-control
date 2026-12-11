@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- 2026-12-11: Restore active/last server-owned Plan or single-spectrum views after
+  browser reload/reopen, including progress, recent Plan spectra, frozen scan image,
+  geometry/repeats and Stop. Read-only recovery bypasses command locks and SDK reads.
+  Lost HTTP responses no longer automatically stop acquisition or retry Acquire.
+  Offline status retries keep controls locked; a replaced server never resumes work.
+  Restore requires the same running API process; no process-crash resume is added.
+
+- Raise Line to 500 points and Grid to 256 x 256; allow 65536 total Plan positions
+  and retain 1-100 repeats without the previous 50000-spectrum cap. Dense previews
+  sample markers only, while coordinate lists page 200 positions at a time.
+- Stream acquisition metadata to measurements.jsonl with progress.json updates;
+  large Plan manifests use periodic snapshots and full final assembly without
+  accumulating measurement history in RAM. Raw spectra still save individually,
+  and only the latest six spectra are retained for comparison.
+- Add selected Line length/spacing and Grid X/Y size/spacing inputs in micrometers.
+  Size edits keep the first anchor, direction and counts; spacing edits keep the
+  endpoints and select the nearest integer count, displaying actual spacing.
+  Bounds/count violations are rejected; edits support Undo and measurement locks.
+- Add Plan Save/Load JSON with matching physical scan/scanner validation; saved
+  motion/readout settings are reference-only and never silently applied on load.
+- Add Point/Plan repeat modes. Every repeat keeps its own raw TXT spectrum and
+  point/repeat/sequence/time mapping in schema-3 plan.json. Each run also saves a
+  reloadable plan-definition.json. Single Spectrum storage remains unchanged.
+- Show total spectra, sweep-only pre-run time, saved-count progress and live
+  remaining-time estimates calibrated from completed measurement cycles.
 - Remove the conservative XY move-envelope check against the rotated scan image.
   Targets must still be inside the image. Scan-id/angle checks, scan-idle interlock,
   configured hardware limits, settled arrival and post-acquisition drift checks

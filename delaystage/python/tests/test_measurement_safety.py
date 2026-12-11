@@ -15,6 +15,21 @@ from measurement_safety import BoundedRead, ScanInterlock, SafetyError, validate
 
 
 class GuardTests(unittest.TestCase):
+    def test_large_grid_and_line_limits_include_every_serpentine_position(self):
+        scan={'id':'dense','geometry':{'x_center_um':0.,'y_center_um':0.,'x_range_um':8.,'y_range_um':4.,'angle_deg':0.}}
+        grid={'type':'grid','a':{'u':0.,'v':0.},'b':{'u':1.,'v':1.},'nx':256,'ny':256}
+        payload={'scan_id':'dense','shapes':[grid]}
+        result=validate_plan(scan,payload)
+        self.assertEqual(result['point_count'],65536)
+        self.assertEqual(result['positions'][0],{'x_um':-4.,'y_um':2.})
+        self.assertEqual(result['positions'][255],{'x_um':4.,'y_um':2.})
+        self.assertEqual(result['positions'][256]['x_um'],4.)
+        self.assertEqual(result['positions'][-1],{'x_um':-4.,'y_um':-2.})
+        line={'type':'line','a':grid['a'],'b':grid['b'],'count':500}
+        self.assertEqual(validate_plan(scan,{**payload,'shapes':[line]})['point_count'],500)
+        for shapes in ([{**line,'count':501}],[{**grid,'nx':257}], [grid,{'type':'point','a':grid['a']}]):
+            with self.assertRaises(SafetyError): validate_plan(scan,{**payload,'shapes':shapes})
+
     def test_scan_true_unknown_error_block(self):
         for reader in (lambda: True, lambda: None, lambda: 0, Mock(side_effect=RuntimeError('offline'))):
             with self.subTest(reader=reader):
