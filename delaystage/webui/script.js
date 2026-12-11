@@ -642,7 +642,8 @@ function renderVersionMetrics() {
 }
 
 function updateControlLocks() {
-  const lock = state.isMoving || state.commandBusy;
+  const measurementBusy = !!window.DELAYLIM_SPECTRUM_BUSY;
+  const lock = state.isMoving || state.commandBusy || measurementBusy;
   const noConnection = !state.connected;
   const connectionBusy = state.connectionPhase !== "idle";
 
@@ -667,9 +668,11 @@ function updateControlLocks() {
   ].forEach((el) => setDisabled(el, lock || noConnection));
 
   setDisabled(buttons.stop, noConnection);
-  setDisabled(buttons.connect, state.connected || connectionBusy);
-  setDisabled(buttons.disconnect, !state.connected || connectionBusy);
+  setDisabled(buttons.connect, state.connected || connectionBusy || measurementBusy);
+  setDisabled(buttons.disconnect, !state.connected || connectionBusy || measurementBusy);
 }
+
+document.addEventListener("plan-execution-state", updateControlLocks);
 
 function addAlarmMessage(text, level = "warn") {
   state.messages.unshift({

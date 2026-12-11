@@ -63,6 +63,7 @@
   }
 
   async function renderChannel() {
+    if (window.DELAYLIM_SPECTRUM_BUSY) return;
     preview.dispatchEvent(new Event("plan-image-loading"));
     const request = ++imageRequest;
     const channel = scan?.channels[channelSelect.value];
@@ -85,11 +86,11 @@
   }
 
   async function refreshScan() {
-    if (refresh.disabled) return;
+    if (refresh.disabled || window.DELAYLIM_SPECTRUM_BUSY) return;
     if (!preview.dispatchEvent(new Event("plan-before-refresh", { cancelable: true }))) return;
     preview.dispatchEvent(new Event("plan-image-loading"));
     const previousLabel = scan?.channels[channelSelect.value]?.label;
-    ++imageRequest;
+    const request = ++imageRequest;
     scan = null;
     refresh.disabled = true;
     filename.textContent = "No scan loaded";
@@ -98,20 +99,23 @@
     preview.hidden = true;
     status.textContent = "Finding VistaScan's latest saved scan...";
     try {
-      scan = (await requestScan()).scan;
+      const next = (await requestScan()).scan;
+      if (request !== imageRequest || window.DELAYLIM_SPECTRUM_BUSY) return;
+      scan = next;
       filename.textContent = scan.filename;
       channelSelect.replaceChildren(...scan.channels.map((channel, i) => new Option(channel.label, i)));
       const previous = scan.channels.findIndex((channel) => channel.label === previousLabel);
       const topo = scan.channels.findIndex((channel) => /^topography(?: fwd)?$/i.test(channel.label));
       channelSelect.value = String(previous >= 0 ? previous : Math.max(0, topo));
-      channelSelect.disabled = false;
+      channelSelect.disabled = !!window.DELAYLIM_SPECTRUM_BUSY;
       await renderChannel();
     } catch (error) {
+      if (request !== imageRequest || window.DELAYLIM_SPECTRUM_BUSY) return;
       status.textContent = error.message === "MVI add-on is not connected."
         ? "Connect the MVI add-on in Spectrum, then open Map / Plan."
         : `Unable to load latest scan: ${error.message}`;
     } finally {
-      refresh.disabled = false;
+      refresh.disabled = !!window.DELAYLIM_SPECTRUM_BUSY;
     }
   }
 
@@ -126,7 +130,28 @@
   }
 
   tab.addEventListener("line-spectrum-opened", () => {
-    if (!scan) refreshScan();
+    if (!scan && !window.DELAYLIM_SPECTRUM_BUSY) refreshScan();
+  });
+  document.addEventListener("measurement-restored", event => {
+    const context = event.detail;
+    if (!context.scan) return;
+    ++imageRequest; scan = context.scan;
+    filename.textContent = scan.filename;
+    channelSelect.replaceChildren(...scan.channels.map((channel, i) => new Option(channel.label, i)));
+    channelSelect.value = String(context.image_channel || 0);
+    channelSelect.disabled = !!window.DELAYLIM_SPECTRUM_BUSY;
+    refresh.disabled = !!window.DELAYLIM_SPECTRUM_BUSY;
+    const channel = scan.channels[context.image_channel || 0];
+    if (context.pixels_base64 && channel) {
+      drawChannel(context.pixels_base64, scan, channel);
+      status.textContent = "Restored measurement image (saved snapshot).";
+    } else {
+      canvas.width = scan.width || 200; canvas.height = scan.height || 200;
+      canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+      status.textContent = "Plan geometry restored; image snapshot unavailable. Refresh scan when idle.";
+    }
+    preview.hidden = false;
+    preview.dispatchEvent(new CustomEvent("plan-image-ready", {detail: scan}));
   });
   refresh.addEventListener("click", refreshScan);
   channelSelect.addEventListener("change", renderChannel);

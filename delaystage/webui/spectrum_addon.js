@@ -14,7 +14,13 @@
     planRequest: null,
     planAfter: 0,
     planRecovering: false,
+    recovering: false,
+    recoveredJob: null,
+    recoveredContext: false,
+    serverId: null,
+    syncRetry: null,
     pollingStatus: false,
+    statusEpoch: 0,
     runTimer: null,
     statusTimer: null,
     runStartMs: 0,
@@ -266,8 +272,9 @@
   }
 
   async function apiRequest(path, method = "GET", body = null) {
-    const init = { method };
+    const init = { method, cache: "no-store" };
     if (path.startsWith("/spectrum/status") || path === "/spectrum/stop_acquire") init.signal = AbortSignal.timeout(5000);
+    if (path.startsWith("/spectrum/recovery")) init.signal = AbortSignal.timeout(5000);
     if (path === "/spectrum/xy_verify") init.signal = AbortSignal.timeout(10000);
     if (body !== null) {
       init.headers = { "Content-Type": "application/json" };
@@ -455,6 +462,11 @@
     return { distance, tAcc, tCruise, tTotal: (tAcc * 2) + tCruise };
   }
 
+  window.DELAYLIM_PLAN_SETTINGS = () => {
+    const settings = getDelaySettings();
+    return {...settings, expected_time_s: getMotionProfile(settings).tTotal};
+  };
+
   function posToDelayPs(pos, settings) {
     return settings.delaySign * (pos - settings.timeZero) / settings.umPerPs;
   }
@@ -612,7 +624,7 @@
         : state.xyBusy ? "XY operation is running."
         : state.checkingSafety ? "Checking VistaScan state."
         : state.safety?.allowed === false ? state.safety.reason || "Safety status is unavailable."
-        : planning && !window.DELAYLIM_GET_PLAN?.() ? "Load a scan and add at least one planned point." : "";
+        : planning && !window.DELAYLIM_GET_PLAN?.() ? window.DELAYLIM_PLAN_ERROR?.() || "Load a scan and add at least one planned point." : "";
       el.acquire.disabled = !!blocked;
       el.acquire.title = blocked ? `Acquire blocked: ${blocked}` : planning
         ? "Acquire a spectrum at every planned position in numbered order" : "Acquire at the current scanner position";
@@ -622,6 +634,7 @@
       el.stop.title = state.xyBusy ? "Cancel pending work. An already dispatched XY move may still complete; use VistaScan/hardware controls if needed." : "Stop acquisition and confirm delay stage stop";
     }
     if (el.release) el.release.disabled = !state.connected || state.running || state.starting || state.xyBusy;
+    if (el.connect) el.connect.disabled = state.running || state.starting || state.xyBusy || state.checkingSafety;
     if (el.validate) el.validate.disabled = !state.connected || state.running || state.starting || state.xyBusy;
     if (el.channel) el.channel.disabled = state.running || state.starting || state.xyBusy;
     if (el.points) el.points.disabled = state.running || state.starting || state.xyBusy;
@@ -643,7 +656,7 @@
     }
   }
 
-  async function checkSafety({ recoverXY = false } = {}) {
+  async function checkSafety({ recoverXY = false, restoreFinished = false } = {}) {
     if (state.checkingSafety || (recoverXY && (state.running || state.starting || state.xyBusy))) return false;
     state.checkingSafety = true;
     const label = document.getElementById("spectrumSafetyStatus");
@@ -652,8 +665,9 @@
     label.textContent = "Checking VistaScan scan status...";
     renderConnection();
     try {
-      const status = await apiRequest("/spectrum/status");
+      const status = await apiRequest("/spectrum/status?plan_after=0");
       state.connected = Boolean(status.spectrum?.connected);
+      if ((!state.running || state.recovering) && await attachMeasurement(status.acquisition, restoreFinished)) return false;
       async function readSafety() {
         const response = await fetch(`${API_BASE}/spectrum/safety`, { cache: "no-store", signal: AbortSignal.timeout(2500) });
         const payload = await response.json();
@@ -685,6 +699,10 @@
     } catch (error) {
       state.safety = { allowed: false, reason: error.message };
       label.textContent = `Blocked: ${error.message}`;
+      if (restoreFinished) {
+        clearTimeout(state.syncRetry);
+        state.syncRetry = setTimeout(() => checkSafety({restoreFinished: true}), 2000);
+      }
       return false;
     } finally {
       state.checkingSafety = false; button.disabled = false; renderConnection();
@@ -896,6 +914,7 @@
       const profile = getMotionProfile(settings);
       const dwellMs = (profile.tTotal * 1000) / Math.max(settings.points, 1);
       el.dwell.textContent = `${formatDurationMs(dwellMs)}/pt | ${formatDurationMs(profile.tTotal * 1000)} total`;
+      document.dispatchEvent(new Event("plan-timing-changed"));
       const output = document.getElementById("spectrumMaxPoints");
       const estimate = state.samplingEstimate;
       if (output) {
@@ -961,6 +980,7 @@
   }
 
   async function connectAddon() {
+    if (state.running || state.starting || state.xyBusy || state.checkingSafety) return;
     try {
       if (el.connectionText) el.connectionText.textContent = "Connecting";
       const payload = await apiRequest("/spectrum/connect", "POST", {});
@@ -1140,11 +1160,17 @@
   async function pollAcquisitionStatus() {
     if (!state.running || state.pollingStatus) return;
     state.pollingStatus = true;
+    const epoch = state.statusEpoch;
     try {
-      const payload = await apiRequest(`/spectrum/status${state.planRequest ? `?plan_after=${state.planAfter}` : ""}`);
-      if (!state.running) return;
+      const payload = await apiRequest(`/spectrum/status${state.planRequest || state.recoveredJob?.kind === "plan" ? `?plan_after=${state.planAfter}` : ""}`);
+      // A pre-submission status response must not resolve a later lost-response recovery.
+      if (!state.running || epoch !== state.statusEpoch) return;
       const acquisition = payload.acquisition || {};
       window.DELAYLIM_APPLY_SPECTRUM_STATUS?.(acquisition);
+      if (state.recovering) {
+        await updateRecoveredMeasurement(acquisition);
+        return;
+      }
       if (state.planRequest) {
         const plan = acquisition.plan;
         if (plan?.request_id === state.planRequest) {
@@ -1163,7 +1189,7 @@
         el.runMeta.textContent = label;
       }
     } catch (_error) {
-      // Keep acquisition running; final request will report hard failures.
+      if (el.runMeta) el.runMeta.textContent = "Connection interrupted; retrying status. Server measurement is not stopped. Stop is available when connected.";
     } finally { state.pollingStatus = false; }
   }
 
@@ -1176,6 +1202,118 @@
   function stopAcquisitionStatusPoll() {
     clearInterval(state.statusTimer);
     state.statusTimer = null;
+  }
+
+  async function attachMeasurement(acquisition, restoreFinished = false) {
+    if (!acquisition) return false;
+    const active = acquisition.acquiring || acquisition.plan?.running || acquisition.single_job?.running;
+    const job = acquisition.recovery_job || (acquisition.plan?.running
+      ? {kind: "plan", id: acquisition.plan.id} : active ? {kind: "single", id: "legacy"} : null);
+    if (!job || (!active && (!restoreFinished || state.recoveredJob?.id === job.id))) return false;
+    state.serverId = acquisition.server_id;
+    state.recoveredJob = job;
+    state.recoveredContext = false;
+    state.statusEpoch++;
+    state.recovering = true;
+    state.running = true;
+    state.planAfter = 0;
+    state.planRequest = job.kind === "plan" ? acquisition.plan?.request_id : null;
+    state.safety = {allowed: false, reason: "Restoring server measurement."};
+    window.DELAYLIM_SPECTRUM_BUSY = true;
+    renderConnection();
+    selectMeasurementTab(job.kind === "plan" ? el.lineTab : el.pointTab);
+    try { await updateRecoveredMeasurement(acquisition); }
+    finally { if (state.running) startAcquisitionStatusPoll(); }
+    return !!active;
+  }
+
+  async function updateRecoveredMeasurement(acquisition) {
+    const job = state.recoveredJob;
+    let viewChanged = false;
+    if (job.id === "pending") {
+      const active = acquisition.acquiring || acquisition.plan?.running || acquisition.single_job?.running;
+      const requestId = acquisition.recovery_job?.kind === "plan" ? acquisition.plan?.request_id : acquisition.single_job?.request_id;
+      if (active || (acquisition.recovery_job && requestId === job.request_id)) {
+        await attachMeasurement(acquisition, true);
+        return;
+      }
+      state.running = state.recovering = false;
+      state.planRequest = null;
+      window.DELAYLIM_SPECTRUM_BUSY = false;
+      stopAcquisitionStatusPoll();
+      state.safety = {allowed: false, reason: "No running measurement confirmed. Recheck readiness before retrying."};
+      el.runTitle.textContent = "No active measurement";
+      el.runMeta.textContent = state.safety.reason;
+      render();
+      return;
+    }
+    if ((state.serverId && acquisition.server_id !== state.serverId) ||
+        (acquisition.recovery_job && acquisition.recovery_job.id !== job.id)) {
+      state.running = state.recovering = false;
+      state.planRequest = null;
+      window.DELAYLIM_SPECTRUM_BUSY = false;
+      stopAcquisitionStatusPoll();
+      state.safety = {allowed: false, reason: "Server or measurement changed. Recheck readiness; nothing was restarted."};
+      if (el.runTitle) el.runTitle.textContent = "Measurement changed";
+      if (el.runMeta) el.runMeta.textContent = state.safety.reason;
+      render();
+      // Adopt a newer server-owned job, never send an Acquire or Connect command.
+      if (acquisition.recovery_job) await attachMeasurement(acquisition, true);
+      return;
+    }
+    const plan = acquisition.plan;
+    const active = job.kind === "plan" ? plan?.running : acquisition.single_job?.running || acquisition.acquiring;
+    if (!state.recoveredContext || (job.kind === "single" && !active)) {
+      try {
+        const payload = await apiRequest(`/spectrum/recovery?id=${encodeURIComponent(job.id)}`);
+        const context = payload.context;
+        if (context) {
+          viewChanged = true;
+          state.recoveredContext = true;
+          const channels = context.channels || context.definition?.settings?.channels;
+          if (channels?.length) el.channel.value = channels.join("\n");
+          const settings = context.settings || context.definition?.settings;
+          if (settings?.points) el.points.value = settings.points;
+          if (job.kind === "plan") document.dispatchEvent(new CustomEvent("measurement-restored", {detail: context}));
+          else if (!active) {
+            const result = context.result;
+            if (result) {
+              const curves = curvesFromAcquisition(result, job.id, "Recovered spectrum", context.created_at);
+              state.curves = [...curves, ...state.curves.filter(c => c.runId !== `run-${job.id}`)];
+              const keep = new Set([...new Set(state.curves.map(c => c.runId))].slice(0, 6));
+              state.curves = state.curves.filter(c => keep.has(c.runId));
+            }
+            el.runTitle.textContent = context.error ? "Acquire failed" : result?.incomplete ? "Incomplete set" : result?.stopped ? "Stopped" : result?.sampling_shortfall ? "Saved with warning" : "Saved";
+            el.runMeta.textContent = context.error || result?.error || `${spectrumDisplayName(result?.saved, "No saved spectrum")} | ${formatPointCount(result?.actual_points ?? result?.rows?.length ?? 0, result?.requested_points ?? 0)}`;
+          }
+        }
+      } catch (error) {
+        if (error.status === 404) state.recoveredContext = true; // Older server: progress/Stop only.
+        else throw error;
+      }
+    }
+    if (job.kind === "plan" && plan?.id === job.id) applyPlanProgress(plan);
+    else if (active) {
+      el.runTitle.textContent = "Acquiring (reconnected)";
+      el.runMeta.textContent = `${acquisition.phase || "acquiring"} | ${acquisition.sample_count || 0}/${acquisition.requested_points || "?"} pts`;
+    }
+    if (!active) {
+      state.running = state.recovering = false;
+      state.planRequest = null;
+      stopAcquisitionStatusPoll();
+      window.DELAYLIM_SPECTRUM_BUSY = false;
+      // Do not query live SDK save context while recovering a view.
+      state.safety = {allowed: false, reason: "Measurement finished. Recheck readiness before the next Acquire."};
+      if (job.id === "legacy") {
+        el.runTitle.textContent = "Measurement finished";
+        el.runMeta.textContent = "Older server: final spectrum recovery needs an API restart when idle. Saved files are unchanged.";
+      }
+    }
+    document.getElementById("spectrumSafetyStatus").textContent = active
+      ? "Reconnected to server measurement. Editing and new Acquire are locked."
+      : state.safety.reason;
+    if (viewChanged || !active) render();
+    else renderConnection();
   }
 
   async function startAcquire() {
@@ -1198,6 +1336,7 @@
       }
       await refreshSaveContext();
       const runId = Date.now();
+      const requestId = `${runId}-${Math.random().toString(36).slice(2)}`;
       const runNumber = state.runCounter + 1;
       const runName = `Run ${String(runNumber).padStart(3, "0")}`;
       const createdAt = new Date().toISOString();
@@ -1205,6 +1344,7 @@
       settings.expected_time_s = profile.tTotal;
       settings.expected_ms_per_point = (profile.tTotal * 1000) / Math.max(settings.points, 1);
       state.activeCurves = [];
+      state.statusEpoch++;
       state.running = true;
       state.runStartMs = performance.now();
       window.DELAYLIM_SPECTRUM_BUSY = true;
@@ -1216,6 +1356,7 @@
       startAcquisitionStatusPoll();
       try {
         const payload = await apiRequest("/spectrum/acquire", "POST", {
+          request_id: requestId,
           channels: settings.channels,
           settings,
           sample_interval_s: clamp(settings.expected_ms_per_point / 2000, 0.002, 0.02),
@@ -1243,17 +1384,28 @@
             : `${savedName} | ${formatPointCount(pointCount, requestedPointCount)}`;
         }
       } catch (error) {
-        if (el.runTitle) el.runTitle.textContent = "Acquire failed";
-        if (el.runMeta) el.runMeta.textContent = error.message;
+        if (error.status >= 400 && error.status < 500) {
+          if (el.runTitle) el.runTitle.textContent = "Acquire rejected";
+          if (el.runMeta) el.runMeta.textContent = error.message;
+        } else {
+          state.statusEpoch++;
+          state.recovering = true;
+          state.recoveredJob = {kind: "single", id: "pending", request_id: requestId};
+          state.recoveredContext = false;
+          if (el.runTitle) el.runTitle.textContent = "Reconnecting measurement";
+          if (el.runMeta) el.runMeta.textContent = "Response lost; checking server. No automatic Stop or retry Acquire.";
+        }
       } finally {
-        state.running = false;
-        stopAcquisitionStatusPoll();
-        window.DELAYLIM_SPECTRUM_BUSY = false;
+        if (!state.recovering) {
+          state.running = false;
+          stopAcquisitionStatusPoll();
+          window.DELAYLIM_SPECTRUM_BUSY = false;
+        }
         render();
       }
     } finally {
       state.starting = false;
-      await checkSafety();
+      if (!state.recovering) await checkSafety();
       renderConnection();
     }
   }
@@ -1264,7 +1416,7 @@
       if (entry.index <= state.planAfter) continue;
       state.planAfter = entry.index;
       const curves = curvesFromAcquisition(entry.acquisition, `${plan.id}-${entry.index}`,
-        `Point ${String(entry.index).padStart(3, "0")}`, new Date().toISOString());
+        `Point ${String(entry.point_index || entry.index).padStart(3, "0")}${entry.repeat_index ? ` / R${entry.repeat_index}` : ""}`, entry.started_at || new Date().toISOString());
       state.curves.unshift(...curves);
       changed = true;
     }
@@ -1275,12 +1427,15 @@
       renderCurveList(); schedulePlotRender();
     }
     if (el.runTitle) el.runTitle.textContent = plan.running ? `Plan ${plan.index || 0}/${plan.total}` : `Plan ${plan.phase}`;
-    if (el.runMeta) el.runMeta.textContent = `${plan.completed}/${plan.total} saved | ${plan.message || ""}${plan.running && plan.warning_count ? ` | ${plan.warning_count} sample-count warning(s)` : ""}`;
+    const eta = plan.running && Number.isFinite(plan.remaining_s)
+      ? ` | ${Math.floor(plan.progress_percent || 0)}% | Left ~${formatDurationMs(plan.remaining_s * 1000)}` : "";
+    if (el.runMeta) el.runMeta.textContent = `${plan.completed}/${plan.total} saved | ${plan.message || ""}${eta}${plan.running && plan.warning_count ? ` | ${plan.warning_count} sample-count warning(s)` : ""}`;
     document.dispatchEvent(new CustomEvent("plan-acquisition-progress", {detail: plan}));
   }
 
   async function finishPlanAcquire() {
     state.running = false;
+    state.recovering = false;
     state.planRequest = null;
     state.planRecovering = false;
     stopAcquisitionStatusPoll();
@@ -1297,6 +1452,21 @@
     renderConnection();
     try {
       if (!(await checkSafety())) return;
+      try {
+        const status = await apiRequest("/spectrum/status");
+        const caps = status.acquisition?.plan_capabilities;
+        const exceedsServer = plan.point_count > (caps?.max_positions ?? 5000) || plan.shapes.some(s =>
+          s.type === "line" ? s.count > (caps?.max_line_points ?? 200) : s.type === "grid" && Math.max(s.nx, s.ny) > (caps?.max_grid_axis ?? 50));
+        if (caps?.repeat !== true || exceedsServer) {
+          if (el.runTitle) el.runTitle.textContent = "Server update required";
+          if (el.runMeta) el.runMeta.textContent = "Stop scanning/measurement, then restart the API to enable current Plan limits, repeats and storage.";
+          return;
+        }
+      } catch (error) {
+        if (el.runTitle) el.runTitle.textContent = "Plan unavailable";
+        if (el.runMeta) el.runMeta.textContent = `Could not verify server capabilities: ${error.message}`;
+        return;
+      }
       saveReadoutChannels();
       const settings = getDelaySettings();
       if (!settings.channels.length) return;
@@ -1307,6 +1477,7 @@
       state.planRequest = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       state.planAfter = 0;
       state.planRecovering = false;
+      state.statusEpoch++;
       state.running = true;
       window.DELAYLIM_SPECTRUM_BUSY = true;
       render(); startAcquisitionStatusPoll();
@@ -1327,9 +1498,12 @@
         }
         // A lost HTTP response does not prove hardware work has stopped.
         state.planRecovering = true;
+        state.statusEpoch++;
+        state.recovering = true;
+        state.recoveredJob = {kind: "plan", id: "pending", request_id: state.planRequest};
+        state.recoveredContext = false;
         if (el.runTitle) el.runTitle.textContent = "Plan state unconfirmed";
-        if (el.runMeta) el.runMeta.textContent = `${error.message} | Stop requested; waiting for server status.`;
-        try { await apiRequest("/spectrum/stop_acquire", "POST", {}); } catch (_) { /* Keep controls locked. */ }
+        if (el.runMeta) el.runMeta.textContent = `${error.message} | Reconnecting; server measurement continues. No automatic Stop.`;
       }
     } finally {
       state.starting = false;
@@ -1509,5 +1683,8 @@
   loadStoredReadoutChannels();
   render();
   // Synchronize an existing bridge after a page reload without reconnecting hardware.
-  checkSafety();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => checkSafety({restoreFinished: true}), {once: true});
+  else checkSafety({restoreFinished: true});
+  window.addEventListener("online", () => { if (!state.running) checkSafety({restoreFinished: true}); });
+  window.addEventListener("focus", () => { if (!state.running && !state.starting) checkSafety(); });
 })();

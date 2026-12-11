@@ -2,6 +2,108 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const G = require('../plan_geometry.js');
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-10, `${a} != ${b}`);
+
+test('256-square grids and 500-point lines survive import and random-access ordering', () => {
+  const scan={geometry:{x_range_um:8,y_range_um:4,x_center_um:0,y_center_um:0,angle_deg:30}};
+  const shape={type:'grid',a:{u:0,v:0},b:{u:1,v:1},nx:256,ny:256};
+  const definition={format:'delaylim-plan',version:1,scan,shapes:[shape],repeat:{mode:'point',count:100}};
+  assert.equal(G.pointCount(G.loadDefinition(definition,scan).shapes[0]),65536);
+  const all=G.points(shape);
+  for(const i of [0,255,256,511,65000,65535]) assert.deepEqual(G.pointAt(shape,i),all[i]);
+  assert.deepEqual(G.pointAt(shape,65535),{u:0,v:1});
+  assert.throws(()=>G.pointAt(shape,65536));
+  const line={type:'line',a:shape.a,b:shape.b,count:500};
+  assert.equal(G.loadDefinition({...definition,shapes:[line]},scan).shapes[0].count,500);
+  assert.throws(()=>G.loadDefinition({...definition,shapes:[shape,{type:'point',a:shape.a}]},scan));
+  assert.throws(()=>G.loadDefinition({...definition,shapes:[{...shape,nx:257}]},scan));
+  assert.equal(G.editDimension(scan.geometry,shape,'spacingX',8/255).nx,256);
+  assert.equal(G.editDimension(scan.geometry,line,'spacing',Math.hypot(8,4)/499).count,500);
+});
+
+test('dense grid preview samples uniform rows and columns within its marker budget', () => {
+  for(const [nx,ny] of [[256,256],[256,2],[2,256]]) {
+    const s={type:'grid',a:{u:0,v:0},b:{u:1,v:1},nx,ny};
+    for(const budget of [1,2,4,16,2000]) {
+      const indices=G.previewIndices(s,budget),pts=indices.map(i=>G.pointAt(s,i));
+      assert.ok(indices.length<=budget);
+      assert.equal(new Set(indices).size,indices.length);
+      if(budget>=4) {
+        const xs=new Set(pts.map(p=>p.u)),ys=new Set(pts.map(p=>p.v));
+        assert.equal(xs.size*ys.size,pts.length);
+        assert.ok(xs.has(0)&&xs.has(1)&&ys.has(0)&&ys.has(1));
+      }
+    }
+  }
+});
+
+test('um line length preserves first point, direction and count on rotated non-square images', () => {
+  const g={x_range_um:8,y_range_um:4,x_center_um:10,y_center_um:20,angle_deg:156};
+  for (const s of [{type:'line',a:{u:.2,v:.2},b:{u:.7,v:.7},count:12},
+    {type:'line',a:{u:.8,v:.8},b:{u:.3,v:.3},count:12},
+    {type:'line',a:{u:.5,v:.2},b:{u:.5,v:.7},count:12}]) {
+    const original=structuredClone(s), next=G.editDimension(g,s,'length',1.25);
+    near(G.dimensions(g,next).length,1.25);
+    assert.deepEqual(next.a,s.a); assert.equal(next.count,12); assert.deepEqual(s,original);
+    near((next.b.u-s.a.u)*(s.b.v-s.a.v),(next.b.v-s.a.v)*(s.b.u-s.a.u));
+    const a=G.scannerPosition(g,next.a.u,next.a.v),b=G.scannerPosition(g,next.b.u,next.b.v);
+    near(Math.hypot(b.x-a.x,b.y-a.y),1.25);
+  }
+});
+
+test('spacing changes nearest count while preserving endpoints and exposes actual spacing', () => {
+  const g={x_range_um:8,y_range_um:4};
+  const line={type:'line',a:{u:.2,v:.2},b:{u:.7,v:.2},count:12};
+  const next=G.editDimension(g,line,'spacing',.6);
+  assert.equal(next.count,8); near(G.dimensions(g,next).spacing,4/7);
+  assert.deepEqual(next.a,line.a); assert.deepEqual(next.b,line.b);
+  assert.equal(G.editDimension(g,line,'spacing',4).count,2);
+  const grid={type:'grid',a:{u:.8,v:.8},b:{u:.3,v:.3},nx:5,ny:5};
+  const x=G.editDimension(g,grid,'spacingX',1);
+  const y=G.editDimension(g,x,'spacingY',.4);
+  assert.equal(y.nx,5); assert.equal(y.ny,6);
+  assert.deepEqual(y.b,grid.b); near(G.dimensions(g,y).spacingY,.4);
+});
+
+test('grid physical sizes preserve signs, anchor, other dimension and point counts', () => {
+  const g={x_range_um:8,y_range_um:4};
+  const s={type:'grid',a:{u:.8,v:.8},b:{u:.3,v:.3},nx:5,ny:7};
+  const x=G.editDimension(g,s,'width',2),y=G.editDimension(g,x,'height',1);
+  near(x.b.u,.55); near(x.b.v,.3); near(y.b.v,.55);
+  assert.deepEqual(y.a,s.a); assert.equal(y.nx,5); assert.equal(y.ny,7);
+  near(G.dimensions(g,y).width,2); near(G.dimensions(g,y).height,1);
+});
+
+test('invalid um edits and image/count limit violations fail without mutating shapes', () => {
+  const g={x_range_um:8,y_range_um:4};
+  const s={type:'line',a:{u:.25,v:.5},b:{u:.75,v:.5},count:12},original=structuredClone(s);
+  for (const value of [0,-1,NaN,Infinity,7]) assert.throws(()=>G.editDimension(g,s,'length',value));
+  for (const value of [.001,5]) assert.throws(()=>G.editDimension(g,s,'spacing',value));
+  assert.throws(()=>G.editDimension(g,s,'width',1));
+  const grid={type:'grid',a:{u:.2,v:.2},b:{u:.7,v:.7},nx:5,ny:5};
+  assert.throws(()=>G.editDimension(g,grid,'spacingX',.001));
+  assert.throws(()=>G.editDimension(g,grid,'height',4));
+  assert.deepEqual(s,original);
+  near(G.editDimension(g,s,'length',6).b.u,1);
+  near(G.dimensions(g,G.editDimension(g,s,'length',1e-6)).length,1e-6);
+});
+
+test('saved Plan import validates geometry, scanner, shape bounds and repeats without restoring settings', () => {
+  const scan={id:'new',scanner:'AFM',scanner_calibration:'cal1',geometry:{x_center_um:2,y_center_um:3,x_range_um:8,y_range_um:4,angle_deg:30}};
+  const data={format:'delaylim-plan',version:1,scan:{...scan,id:'old'},
+    shapes:[{type:'line',a:{u:.1,v:.2},b:{u:.8,v:.6},count:12}],repeat:{mode:'plan',count:3},settings:{a:99999}};
+  const loaded=G.loadDefinition(data,scan);
+  assert.deepEqual(loaded,{shapes:data.shapes,repeat:data.repeat});
+  assert.notEqual(loaded.shapes,data.shapes);
+  for(const mutate of [d=>{d.version=2;},d=>{d.scan.scanner='other';},d=>{d.scan.scanner_calibration='other';},
+    d=>{d.scan.geometry.angle_deg+=1;},d=>{d.scan.geometry.x_range_um=9;},d=>{d.shapes[0].a.u=-.1;},
+    d=>{d.shapes[0].count=501;},d=>{d.shapes[0].b=d.shapes[0].a;},d=>{d.repeat.count=0;},d=>{d.repeat.mode='other';}]) {
+    const bad=structuredClone(data); mutate(bad); assert.throws(()=>G.loadDefinition(bad,scan));
+  }
+  assert.throws(()=>G.validateRepeat({mode:'point',count:1},65537));
+  assert.deepEqual(G.validateRepeat({mode:'plan',count:100},65536),{mode:'plan',count:100});
+  assert.throws(()=>G.validateRepeat({mode:'point',count:1.5},1));
+  assert.throws(()=>G.loadDefinition({...data,shapes:Array.from({length:132},()=>({...data.shapes[0],count:500}))},scan));
+});
 test('Shift line snaps to scan-image axes using physical distances', () => {
   const g={x_range_um:8,y_range_um:4,angle_deg:156};
   const a={u:.5,v:.5};

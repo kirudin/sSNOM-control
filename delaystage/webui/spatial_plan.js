@@ -1,18 +1,49 @@
 (() => {
   const $ = id => document.getElementById(id);
   const G = window.PlanGeometry;
+  const POSITION_PAGE_SIZE = 200;
+  let positionPage = 0;
   const overlay = $("planOverlay");
   const image = $("lineImageCanvas");
   const preview = $("lineImagePreview");
   const tools = $("planTools");
   const fields = { count: $("planCount"), nx: $("planNx"), ny: $("planNy") };
+  const dimensionFields = [...document.querySelectorAll("[data-dimension]")];
   let scan = null, ready = false, shapes = [], selected = -1, mode = "point";
   let busy = false;
   let readingTip = false, tipRevision = 0;
   let selectedPoint = null, currentPosition = null;
   let drag = null, history = [], frame = 0;
+  let loadingPlan = false, latestProgress = null;
+  let estimateSignature = "";
   const copy = value => JSON.parse(JSON.stringify(value));
   const total = () => shapes.reduce((sum, s) => sum + G.pointCount(s), 0);
+  const repeat = () => G.validateRepeat({mode: $("planRepeatMode").value, count: Number($("planRepeatCount").value)}, total());
+  const duration = seconds => {
+    if (!Number.isFinite(seconds)) return "--";
+    const s = Math.max(0, Math.ceil(seconds));
+    return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.ceil(s % 3600 / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+  };
+  function refreshEstimate() {
+    const output = $("planEstimate");
+    const settings = window.DELAYLIM_PLAN_SETTINGS?.();
+    const signature = JSON.stringify([shapes, $("planRepeatMode").value, $("planRepeatCount").value, settings?.expected_time_s]);
+    if (!busy && signature !== estimateSignature) { latestProgress = null; $("planProgress").hidden = true; }
+    estimateSignature = signature;
+    $("planRepeatMode").title = $("planRepeatMode").value === "point" ? "Repeat at each point, then move." : "Repeat the entire path in order.";
+    if (latestProgress) {
+      const p = latestProgress;
+      const timing = p.running ? `Left ~${duration(p.remaining_s)}` : `${p.phase || "Stopped"} | ${duration(p.elapsed_s)}`;
+      output.textContent = `${p.completed}/${p.total} saved | ${Math.floor(p.progress_percent || 0)}% | ${timing}`;
+      output.title = p.estimate_basis === "observed" ? "Estimate uses completed measurement cycles, including move/readback and acquisition." : "Initial sweep estimate; XY travel and save overhead are not calibrated yet.";
+      return;
+    }
+    try {
+      const count = total() * repeat().count;
+      output.textContent = count ? `${count} spectra | Sweep ~${duration(count * (settings?.expected_time_s ?? NaN))} + overhead` : "Add positions to estimate time.";
+      output.title = "Sweep-only estimate before acquisition; actual XY travel, settling and save time are added through measured cycle timing after acquisition starts.";
+    } catch (error) { output.textContent = error.message; }
+  }
   function updateTipButton() {
     $("planShowTip").disabled = !ready || busy || readingTip;
   }
@@ -42,7 +73,8 @@
       readingTip = false; updateTipButton(); schedule();
     }
   }
-  const save = () => ({ shapes: copy(shapes), selected, selectedPoint });
+  const save = () => ({ shapes: copy(shapes), selected, selectedPoint,
+    repeatMode: $("planRepeatMode").value, repeatCount: $("planRepeatCount").value });
   function remember(state) {
     selectedPoint = null;
     history.push(state);
@@ -68,27 +100,41 @@
       for (const key of Object.keys(fields)) if (key in s) fields[key].value = s[key];
     }
   }
-  function refreshDimensions() {
+  const dimensionValue = n => String(Number(n.toPrecision(6)));
+  function refreshDimensions(force = false) {
     const output = $("planDimensions"), s = shapes[selected];
-    output.hidden = !ready || !s;
-    if (output.hidden) { output.textContent = ""; return; }
-    const value = n => n.toFixed(3);
-    const unit = "\u00b5m";
-    const d = G.dimensions(scan.geometry, s);
-    if (s.type === "line") {
-      output.textContent = `Length ${value(d.length)} ${unit}\nSpacing ${value(d.spacing)} ${unit}`;
-    } else if (s.type === "grid") {
-      output.textContent = `Size ${value(d.width)} \u00d7 ${value(d.height)} ${unit}\nStep ${value(d.spacingX)} \u00d7 ${value(d.spacingY)} ${unit}`;
-    } else {
+    output.hidden = !ready || !s || s.type !== "point";
+    $("planDimensionInputs").hidden = !ready || !s || s.type === "point";
+    output.textContent = "";
+    if (!ready || !s) return;
+    if (s.type === "point") {
       const xy = G.scannerPosition(scan.geometry, s.a.u, s.a.v);
-      output.textContent = `X ${value(xy.x)} ${unit}\nY ${value(xy.y)} ${unit}`;
+      output.textContent = `X ${xy.x.toFixed(3)} \u00b5m\nY ${xy.y.toFixed(3)} \u00b5m`;
+      return;
     }
-    output.title = s.type === "point" ? "Scanner coordinates" : "Physical dimensions along the scan image axes. Spacing includes both endpoints; scan rotation preserves distances.";
+    const d = G.dimensions(scan.geometry, s);
+    for (const input of dimensionFields) {
+      const applies = input.parentElement.dataset.dimensionKind === s.type;
+      input.parentElement.hidden = !applies;
+      input.disabled = busy || loadingPlan || !!drag || !applies;
+      if (!applies) continue;
+      if (force || document.activeElement !== input) input.value = dimensionValue(d[input.dataset.dimension]);
+      input.title = input.dataset.dimension.startsWith("spacing")
+        ? "Keeps size and endpoints; sets nearest point count. Actual spacing is shown after applying."
+        : "Keeps first point, direction and point count; resizes the opposite endpoint. Enter or Tab to apply.";
+    }
+    for (const [key, input] of Object.entries(fields)) {
+      if (key in s && (force || document.activeElement !== input)) input.value = s[key];
+    }
   }
   function refreshList() {
     refreshDimensions();
+    refreshEstimate();
+    $("planSave").disabled = !ready || busy || !shapes.length || loadingPlan;
+    $("planLoad").disabled = !ready || busy || loadingPlan;
     $("planSafety").textContent = "";
-    $("planSummary").textContent = `${total()} positions | ${shapes.length} shapes`;
+    const count = total();
+    $("planSummary").textContent = `${count} positions | ${shapes.length} shapes${count > 2000 ? " | sampled preview" : ""}`;
     $("planSelection").textContent = selectedPoint !== null
       ? `Selected: ${String(selectedPoint + 1).padStart(3, "0")}`
       : selected < 0 ? "No selection" : `${shapes[selected].type} ${selected + 1}`;
@@ -96,23 +142,36 @@
     $("planUndo").disabled = history.length === 0;
     $("planClear").disabled = shapes.length === 0;
     const fragment = document.createDocumentFragment();
-    let index = 0;
+    const pages = Math.max(1, Math.ceil(count / POSITION_PAGE_SIZE));
+    positionPage = G.clamp(positionPage, 0, pages - 1);
+    const start = positionPage * POSITION_PAGE_SIZE, end = Math.min(count, start + POSITION_PAGE_SIZE);
+    $("planPositionPager").hidden = pages === 1;
+    $("planPageNumber").value = positionPage + 1;
+    $("planPageNumber").max = pages;
+    $("planPageNumber").disabled = busy || !ready;
+    $("planPageTotal").textContent = `/ ${pages}`;
+    $("planPagePrev").disabled = busy || !ready || positionPage === 0;
+    $("planPageNext").disabled = busy || !ready || positionPage === pages - 1;
+    let offset = 0;
     for (const [shapeIndex, s] of shapes.entries()) {
-      for (const p of G.points(s)) {
-        index++;
-        const positionIndex = index - 1;
+      const size = G.pointCount(s);
+      for (let i = Math.max(0, start - offset); i < Math.min(size, end - offset); i++) {
+        const p = G.pointAt(s, i);
+        const positionIndex = offset + i;
         const xy = G.scannerPosition(scan.geometry, p.u, p.v);
         const row = document.createElement("button");
         row.type = "button";
         row.className = "plan-position";
         row.classList.toggle("selected", shapeIndex === selected);
         row.classList.toggle("move-target", positionIndex === selectedPoint);
-        row.textContent = `${String(index).padStart(3, "0")}   ${xy.x.toFixed(3)}, ${xy.y.toFixed(3)} um`;
+        row.textContent = `${String(positionIndex + 1).padStart(3, "0")}   ${xy.x.toFixed(3)}, ${xy.y.toFixed(3)} um`;
         row.title = `Scanner X, Y; ${s.type} ${shapeIndex + 1}`;
         row.disabled = !ready || busy;
         row.addEventListener("click", () => { select(shapeIndex); selectedPoint = positionIndex; refreshList(); schedule(); });
         fragment.append(row);
       }
+      offset += size;
+      if (offset >= end) break;
     }
     $("planPositions").replaceChildren(fragment);
     document.dispatchEvent(new Event("plan-changed"));
@@ -141,16 +200,27 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, rect.width, rect.height);
     const x = p => p.u * rect.width, y = p => p.v * rect.height;
-    const showLabels = total() <= 100;
+    const count = total(), showLabels = count <= 100;
+    const markerStride = Math.max(1, Math.ceil(count / 2000));
     let number = 0;
     shapes.forEach((s, index) => {
       const active = selected === index;
-      const pts = G.points(s);
+      const size = G.pointCount(s);
       ctx.strokeStyle = active ? "#ffe39a" : "#d7e7ff";
       ctx.lineWidth = active ? 1.6 : 1;
       if (s.b) {
         ctx.beginPath();
-        pts.forEach((p, i) => i ? ctx.lineTo(x(p), y(p)) : ctx.moveTo(x(p), y(p)));
+        if (s.type === "line") {
+          ctx.moveTo(x(s.a), y(s.a)); ctx.lineTo(x(s.b), y(s.b));
+        } else if (markerStride === 1) {
+          // A serpentine row is straight: endpoints suffice regardless of its point count.
+          for (let row = 0; row < s.ny; row++) {
+            for (const i of [row * s.nx, (row + 1) * s.nx - 1]) {
+              const p = G.pointAt(s, i);
+              i ? ctx.lineTo(x(p), y(p)) : ctx.moveTo(x(p), y(p));
+            }
+          }
+        }
         ctx.stroke();
         if (s.type === "grid") {
           ctx.setLineDash([4, 4]);
@@ -158,13 +228,16 @@
           ctx.setLineDash([]);
         }
       }
-      for (const p of pts) {
-        number++;
-        ctx.beginPath(); ctx.arc(x(p), y(p), active ? 4 : 3, 0, Math.PI * 2);
+      const firstMarker = active ? 0 : (markerStride - number % markerStride) % markerStride;
+      const markers = s.type === "grid" && markerStride > 1 ? G.previewIndices(s, Math.floor(size * 2000 / count))
+        : Array.from({length: Math.max(0, Math.ceil((size - firstMarker) / markerStride))}, (_, i) => firstMarker + i * markerStride);
+      for (const i of markers) {
+        const p = G.pointAt(s, i);
+        ctx.beginPath(); ctx.arc(x(p), y(p), markerStride > 1 ? 1.5 : active ? 4 : 3, 0, Math.PI * 2);
         ctx.fillStyle = active ? "rgba(255,195,83,.65)" : "rgba(66,138,236,.55)";
         ctx.fill(); ctx.stroke();
         if (showLabels) {
-          const text = String(number);
+          const text = String(number + i + 1);
           ctx.font = "11px sans-serif";
           const w = ctx.measureText(text).width;
           const tx = Math.min(rect.width - w - 5, Math.max(2, x(p) + 6));
@@ -173,6 +246,7 @@
           ctx.fillStyle = "#fff"; ctx.fillText(text, tx, ty);
         }
       }
+      number += size;
       if (active && s.b) handles(s).forEach(p => {
         ctx.fillStyle = "#14243c"; ctx.fillRect(x(p) - 5, y(p) - 5, 10, 10);
         ctx.strokeStyle = "#ffe39a"; ctx.strokeRect(x(p) - 5, y(p) - 5, 10, 10);
@@ -229,7 +303,7 @@
       if (mode !== "point") s.b = { ...p };
       if (mode === "line") s.count = Number(fields.count.value);
       if (mode === "grid") { s.nx = Number(fields.nx.value); s.ny = Number(fields.ny.value); }
-      if (total() + G.pointCount(s) > 5000) { $("planHelp").textContent = "Limit: 5000 planned positions."; return; }
+      if (shapes.length >= G.LIMITS.shapes || total() + G.pointCount(s) > G.LIMITS.positions) { $("planHelp").textContent = `Limit: ${G.LIMITS.positions} positions / ${G.LIMITS.shapes} shapes.`; return; }
       shapes.push(s); selected = shapes.length - 1;
     }
     drag = { before, pointer: event.pointerId, start: p, last: p, original: copy(shapes[selected]), handle: found?.handle ?? -1, create: !found };
@@ -282,7 +356,12 @@
   function undo() {
     if (!ready || busy) return;
     cancel(); const prior = history.pop();
-    if (prior) { shapes = prior.shapes; select(prior.selected); selectedPoint = prior.selectedPoint; refreshList(); schedule(); }
+    if (prior) {
+      shapes = prior.shapes;
+      $("planRepeatMode").value = prior.repeatMode;
+      $("planRepeatCount").value = prior.repeatCount;
+      select(prior.selected); selectedPoint = prior.selectedPoint; refreshList(); schedule();
+    }
   }
   function remove() {
     if (!ready || busy || selected < 0) return;
@@ -301,16 +380,96 @@
     selected = -1; selectedPoint = null; setMode(button.dataset.planTool); refreshList(); schedule();
   }));
   for (const [key, input] of Object.entries(fields)) input.addEventListener("change", () => {
+    if (!ready || busy || loadingPlan || drag) { refreshDimensions(true); return; }
     input.value = G.clamp(Math.round(Number(input.value) || Number(input.min)), Number(input.min), Number(input.max));
     const s = shapes[selected];
     if (s && key in s) {
       const before = save(); s[key] = Number(input.value);
-      if (total() > 5000) { shapes = before.shapes; input.value = shapes[selected][key]; $("planHelp").textContent = "Limit: 5000 planned positions."; }
+      if (total() > G.LIMITS.positions) { shapes = before.shapes; input.value = shapes[selected][key]; $("planHelp").textContent = `Limit: ${G.LIMITS.positions} planned positions.`; }
       else remember(before);
       refreshList(); schedule();
     }
   });
+  for (const input of dimensionFields) {
+    let discardChange = false;
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter") { event.preventDefault(); input.blur(); }
+      if (event.key === "Escape") {
+        event.preventDefault(); discardChange = true; refreshDimensions(true); input.blur(); discardChange = false;
+      }
+    });
+    input.addEventListener("change", () => {
+      if (discardChange || !ready || busy || loadingPlan || drag || selected < 0) { refreshDimensions(true); return; }
+      const key = input.dataset.dimension;
+      try {
+        const original = shapes[selected];
+        const next = G.editDimension(scan.geometry, original, key, Number(input.value));
+        const nextCount = total() - G.pointCount(original) + G.pointCount(next);
+        if (nextCount > G.LIMITS.positions) throw new Error(`Limit: ${G.LIMITS.positions} planned positions.`);
+        G.validateRepeat({mode: $("planRepeatMode").value, count: Number($("planRepeatCount").value)}, nextCount);
+        if (JSON.stringify(next) !== JSON.stringify(original)) { remember(save()); shapes[selected] = next; }
+        refreshList(); refreshDimensions(true); schedule();
+        if (key.startsWith("spacing")) {
+          const actual = G.dimensions(scan.geometry, next)[key];
+          $("planSafety").textContent = `Applied spacing ${dimensionValue(actual)} um; ${G.pointCount(next)} points, endpoints retained.`;
+        }
+      } catch (error) {
+        refreshDimensions(true);
+        $("planSafety").textContent = `Not applied: ${error.message}`;
+      }
+    });
+  }
   $("planDelete").addEventListener("click", remove);
+  $("planPagePrev").addEventListener("click", () => { if (!busy && ready) { positionPage--; refreshList(); } });
+  $("planPageNext").addEventListener("click", () => { if (!busy && ready) { positionPage++; refreshList(); } });
+  $("planPageNumber").addEventListener("change", () => {
+    if (!busy && ready) { positionPage = Math.max(0, Math.round(Number($("planPageNumber").value) || 1) - 1); refreshList(); }
+  });
+  $("planSave").addEventListener("click", () => {
+    if (!ready || busy || !shapes.length) return;
+    try {
+      const definition = {format: "delaylim-plan", version: 1, created_at: new Date().toISOString(),
+        scan: {id: scan.id, filename: scan.filename, geometry: copy(scan.geometry),
+          scanner: scan.scanner || "", scanner_calibration: scan.scanner_calibration || ""},
+        shapes: copy(shapes), repeat: repeat(), settings: window.DELAYLIM_PLAN_SETTINGS?.() || null};
+      G.loadDefinition(definition, scan);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(definition, null, 2)], {type: "application/json"}));
+      const link = document.createElement("a");
+      link.href = url; link.download = `${(scan.filename || "scan").replace(/\.[^.]+$/, "")}.plan.json`;
+      link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      $("planSafety").textContent = "Plan exported. Measurement settings included for reference.";
+    } catch (error) { $("planSafety").textContent = error.message; }
+  });
+  $("planLoad").addEventListener("click", () => { if (ready && !busy && !loadingPlan) $("planFile").click(); });
+  $("planFile").addEventListener("change", async () => {
+    const file = $("planFile").files[0];
+    $("planFile").value = "";
+    if (!file || !ready || busy || loadingPlan) return;
+    const scanId = scan.id;
+    loadingPlan = true;
+    tools.disabled = true;
+    $("planLoad").disabled = $("planSave").disabled = true;
+    let message;
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error("Plan file exceeds 2 MB.");
+      const data = JSON.parse(await file.text());
+      if (!ready || busy || scan.id !== scanId) throw new Error("Scan or acquisition state changed while loading. Try again when idle.");
+      const loaded = G.loadDefinition(data, scan);
+      cancel(); remember(save()); shapes = loaded.shapes; select(0); positionPage = 0;
+      $("planRepeatMode").value = loaded.repeat.mode;
+      $("planRepeatCount").value = loaded.repeat.count;
+      latestProgress = null; $("planProgress").hidden = true;
+      message = "Plan loaded. Current A/B, speed and readout settings unchanged.";
+    } catch (error) { message = `Load plan: ${error.message}`; }
+    finally {
+      loadingPlan = false; tools.disabled = !ready || busy; refreshList(); schedule(); $("planSafety").textContent = message;
+    }
+  });
+  for (const id of ["planRepeatMode", "planRepeatCount"]) $(id).addEventListener("input", () => {
+    latestProgress = null; $("planProgress").hidden = true;
+    refreshEstimate(); document.dispatchEvent(new Event("plan-changed"));
+  });
+  document.addEventListener("plan-timing-changed", refreshEstimate);
   $("planShowTip").addEventListener("click", showTip);
   $("planUndo").addEventListener("click", undo);
   $("planClear").addEventListener("click", () => {
@@ -347,18 +506,32 @@
   document.addEventListener("plan-execution-state", event => {
     if (busy === event.detail.busy) return;
     busy = event.detail.busy;
+    if (busy) { latestProgress = null; $("planProgress").hidden = true; }
     if (busy) tipRevision++;
     updateTipButton();
     if (busy) cancel();
-    tools.disabled = !ready || busy;
+    tools.disabled = !ready || busy || loadingPlan;
     $("lineRefreshScan").disabled = busy;
     $("lineImageChannel").disabled = busy || !ready;
     refreshList();
   });
-  window.DELAYLIM_GET_PLAN = () => ready && shapes.length
-    ? {scan_id: scan.id, shapes: copy(shapes), point_count: total()} : null;
+  window.DELAYLIM_GET_PLAN = () => {
+    if (!ready || !shapes.length || loadingPlan) return null;
+    try { return {scan_id: scan.id, image_channel: Number($("lineImageChannel").value) || 0,
+      shapes: copy(shapes), point_count: total(), repeat: repeat()}; }
+    catch (_) { return null; }
+  };
+  window.DELAYLIM_PLAN_ERROR = () => {
+    try { repeat(); return "Load a scan and add at least one planned point."; }
+    catch (error) { return error.message; }
+  };
   document.addEventListener("plan-acquisition-progress", event => {
     const progress = event.detail;
+    latestProgress = progress;
+    $("planProgress").hidden = !progress.total;
+    $("planProgress").max = Math.max(1, progress.total || 0);
+    $("planProgress").value = progress.completed || 0;
+    refreshEstimate();
     const position = progress.position;
     if (position && (position.x_um !== currentPosition?.x_um || position.y_um !== currentPosition?.y_um)) {
       currentPosition = position;
@@ -366,6 +539,19 @@
     }
     const message = `${progress.completed}/${progress.total} saved | ${progress.message || progress.phase}`;
     if ($("planXYStatus").textContent !== message) $("planXYStatus").textContent = message;
+  });
+  document.addEventListener("measurement-restored", event => {
+    const context = event.detail;
+    if (!context.scan?.geometry || !context.definition) return;
+    const restored = G.loadDefinition(context.definition, context.scan);
+    cancel(); history = []; scan = context.scan; shapes = restored.shapes;
+    selectedPoint = null; positionPage = 0; ready = true;
+    select(0);
+    $("planRepeatMode").value = restored.repeat.mode;
+    $("planRepeatCount").value = restored.repeat.count;
+    tools.disabled = busy;
+    $("planImageFrame").style.setProperty("--scan-aspect", scan.geometry.x_range_um / scan.geometry.y_range_um);
+    refreshList(); schedule();
   });
   document.addEventListener("xy-readback-verified", event => {
     currentPosition = event.detail.position;

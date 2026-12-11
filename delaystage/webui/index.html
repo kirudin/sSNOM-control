@@ -442,17 +442,37 @@
           <div class="plan-toolbar" id="planToolbar">
             <fieldset id="planTools" disabled>
               <legend>Plan</legend>
+              <div class="plan-tool-row plan-file-row">
+                <button id="planSave" type="button" class="btn secondary">Save plan</button>
+                <button id="planLoad" type="button" class="btn secondary">Load plan</button>
+                <input id="planFile" type="file" accept=".json,application/json" hidden />
+              </div>
+              <div class="plan-tool-row plan-repeat-row">
+                <label>Repeat <select id="planRepeatMode" aria-label="Repeat mode" title="Repeat at each point, then move."><option value="point">Point</option><option value="plan">Plan</option></select></label>
+                <input id="planRepeatCount" aria-label="Repeat count" type="number" min="1" max="100" step="1" value="1" title="1-100 repeats; up to 65536 positions per Plan" />
+              </div>
+              <output id="planEstimate" class="spectrum-note plan-estimate" aria-live="polite"></output>
+              <progress id="planProgress" value="0" max="1" aria-label="Saved spectra progress" hidden></progress>
               <div class="plan-tool-row plan-mode-row" role="group" aria-label="Plan shape">
                 <button type="button" class="btn secondary" data-plan-tool="point" aria-pressed="true">Point</button>
                 <button type="button" class="btn secondary" data-plan-tool="line" aria-pressed="false">Line</button>
                 <button type="button" class="btn secondary" data-plan-tool="grid" aria-pressed="false">Grid</button>
               </div>
               <div class="plan-tool-row plan-count-row">
-                <label id="planCountField" hidden>Points <input id="planCount" type="number" min="2" max="200" value="12" /></label>
-                <label id="planNxField" hidden>Grid X <input id="planNx" type="number" min="2" max="50" value="5" /></label>
-                <label id="planNyField" hidden>Grid Y <input id="planNy" type="number" min="2" max="50" value="5" /></label>
+                <label id="planCountField" hidden>Points <input id="planCount" type="number" min="2" max="500" value="12" /></label>
+                <label id="planNxField" hidden>Grid X <input id="planNx" type="number" min="2" max="256" value="5" /></label>
+                <label id="planNyField" hidden>Grid Y <input id="planNy" type="number" min="2" max="256" value="5" /></label>
               </div>
               <output id="planDimensions" class="plan-dimensions" aria-label="Selected shape dimensions" hidden></output>
+              <div id="planDimensionInputs" class="plan-dimension-inputs" hidden>
+                <span class="plan-dimension-unit">Size / spacing (&micro;m)</span>
+                <label data-dimension-kind="line">Length<input id="planLengthUm" data-dimension="length" type="number" step="any" inputmode="decimal" aria-label="Line length in micrometers" /></label>
+                <label data-dimension-kind="line">Spacing<input id="planSpacingUm" data-dimension="spacing" type="number" step="any" inputmode="decimal" aria-label="Line spacing in micrometers" /></label>
+                <label data-dimension-kind="grid">Size X<input id="planWidthUm" data-dimension="width" type="number" step="any" inputmode="decimal" aria-label="Grid width in micrometers" /></label>
+                <label data-dimension-kind="grid">Size Y<input id="planHeightUm" data-dimension="height" type="number" step="any" inputmode="decimal" aria-label="Grid height in micrometers" /></label>
+                <label data-dimension-kind="grid">Step X<input id="planSpacingXUm" data-dimension="spacingX" type="number" step="any" inputmode="decimal" aria-label="Grid X spacing in micrometers" /></label>
+                <label data-dimension-kind="grid">Step Y<input id="planSpacingYUm" data-dimension="spacingY" type="number" step="any" inputmode="decimal" aria-label="Grid Y spacing in micrometers" /></label>
+              </div>
               <div class="plan-tool-row plan-edit-row" role="group" aria-label="Edit plan">
                 <button id="planDelete" type="button" class="btn secondary" title="Delete selected shape (Delete)">Delete</button>
                 <button id="planUndo" type="button" class="btn secondary">Undo</button>
@@ -473,6 +493,12 @@
               <aside class="plan-position-list">
                 <strong id="planSummary" aria-live="polite">0 positions</strong>
                 <p id="planSelection">No selection</p>
+                <div id="planPositionPager" class="plan-position-pager" hidden>
+                  <button id="planPagePrev" type="button" aria-label="Previous positions page">&lt;</button>
+                  <input id="planPageNumber" type="number" min="1" value="1" aria-label="Positions page" />
+                  <span id="planPageTotal"></span>
+                  <button id="planPageNext" type="button" aria-label="Next positions page">&gt;</button>
+                </div>
                 <div id="planPositions"></div>
               </aside>
             </div>
@@ -493,9 +519,9 @@
     </div>
 
     <script src="./script.js"></script>
-    <script src="./spectrum_addon.js?v=plan-render-opt-1"></script>
-    <script src="./plan_geometry.js?v=shift-constraints-1"></script>
-    <script src="./spatial_plan.js?v=shift-constraints-1"></script>
-    <script src="./line_image_preview.js?v=plan-size-1"></script>
+    <script src="./spectrum_addon.js?v=reconnect-1"></script>
+    <script src="./plan_geometry.js?v=plan-dense-1"></script>
+    <script src="./spatial_plan.js?v=reconnect-1"></script>
+    <script src="./line_image_preview.js?v=reconnect-1"></script>
   </body>
 </html>

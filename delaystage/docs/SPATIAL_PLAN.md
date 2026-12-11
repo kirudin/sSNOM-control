@@ -37,11 +37,28 @@ set-wide visibility and per-axis set offsets.
   to move the entire shape. Grid X and Grid Y set the number of positions.
   The preview uses serpentine row order. Grid rotation is not implemented yet.
 - Click a position in the list to select its shape.
+- Selected Line has Length / Spacing inputs in micrometers; selected Grid has
+  Size X/Y and Step X/Y. Values apply on Enter or blur, not on every keystroke.
+  Escape discards the numeric edit. Size changes keep the first drawn anchor,
+  direction and counts; the opposite endpoint/corner moves. Spacing changes keep
+  the shape extent and calculate `round(length / spacing) + 1` points including
+  both endpoints. Applied spacing is `length / (count - 1)` and is reported after
+  applying, so a non-divisible requested interval is not silently assumed exact.
+  Manual point-count changes and dragging update the physical fields as well.
+  Geometry stays in full precision; numeric display uses six significant digits.
+  Invalid values, image-boundary violations and point/repeat workload limits
+  reject the edit without modifying the shape. Undo restores accepted edits.
+  Numeric fields are locked during measurement and image loading. All calculations
+  are local geometry operations; no extra device queries or movement are issued.
 - Delete selected or Delete on the image removes a shape. Undo or Ctrl+Z
   restores an edit. Escape cancels an active drag. Clear acts immediately and
   can be reversed with Undo; no confirmation popup is shown.
-- A plan can contain multiple points, lines and grids, up to 5000 positions.
-  Dense plans omit overlaid number labels; the coordinate list retains them.
+- Line permits 2-500 points; Grid permits 2-256 points per axis. A Plan may contain
+  up to 65536 positions across at most 5000 shapes. These limits apply to creation,
+  physical spacing edits, file loading and server validation alike.
+  Coordinate lists page 200 positions at a time with direct page selection.
+  Above 2000 positions the canvas samples markers and omits the dense route; the
+  label says `sampled preview`. This never decimates actual planned measurements.
 - Hold Shift while drawing or resizing a line to snap to the image's horizontal
   or vertical axis (not the global scanner axes). For a grid, Shift makes physical
   width and height equal in micrometers, including on non-square scans. The opposite
@@ -152,7 +169,8 @@ and shell errors are shown inline. Client-supplied filesystem paths are not acce
   directory inside the MVI save folder, containing the point TXT files and
   `plan.json`. Existing directories are never reused or overwritten.
   The JSON records geometry, the full point list, original MVI source context
-  and saved-file mappings, updated atomically after each point. Its per-point
+  and saved-file mappings, updated atomically at checkpoints and on completion,
+  Stop or error. Its per-point
   `spectrum_file` is relative to the Plan directory for portability; absolute
   paths in `saved` remain provenance. Ordinary Spectrum saves remain in the
   original MVI folder. No existing files are migrated.
@@ -168,6 +186,59 @@ and shell errors are shown inline. Client-supplied filesystem paths are not acce
   sequence is server-owned, so use Stop before closing the UI.
 - Tests use fake SDK/serial devices only. Real XY/spectrum commissioning has not
   been performed by the coding agent. Pause/resume is not implemented.
+
+## Plan Files, Repeats And Timing
+
+- `Save plan` downloads `<scan>.plan.json` (format `delaylim-plan`, version 1).
+  It contains normalized shapes, scan geometry/scanner/calibration, repeat options
+  and a reference snapshot of the current measurement settings. `Load plan` uses
+  a local file chooser; it does not send movement commands. Only matching physical
+  frames are accepted, independent of filename, scan ID or pixel resolution.
+  Invalid JSON, shape counts/bounds or mismatched geometry leave the current plan
+  unchanged. Loads are undoable; A/B, velocity, readout channels and other current
+  measurement settings are never replaced. Definition files are limited to 2 MB.
+- `Repeat: Point` measures P1 R1, P1 R2, then P2 R1, P2 R2. Consecutive repeats
+  at the same point do not issue another XY move, but recheck position, scan-idle,
+  stage status and source identity. `Repeat: Plan` measures P1, P2, ... and repeats
+  the complete numbered route. One-point plans do not make redundant XY moves.
+  Default is Point x1. Repeats remain 1-100. The previous 50000-spectrum cap is
+  removed, so 65536 positions can be repeated without that conflicting limit
+  (up to 6553600 spectra at 100 repeats). These are software limits, not hardware
+  specifications; consider estimated runtime and available disk space.
+- New acquisition folders contain `point001_repeat001.txt`, etc. No average
+  replaces raw data. Same-name spectra are refused rather than overwritten.
+  `plan-definition.json` is automatically saved before the first move, and can be
+  loaded using `Load plan`. `plan.json` is the separate acquisition manifest,
+  now schema 3: `positions` is the unique planned point list; `measurements.index`
+  is the sequential acquisition ordinal, `point_index` and `repeat_index` are
+  one-based, and `repeat_mode`, start/finish ISO timestamps, target/readback,
+  requested/actual sample counts and partial/error flags are retained for each
+  acquisition. `spectrum_file` remains the relative filename. Downstream MVI
+  readers should use these mappings, not assume filenames contain `spectrumNNNN`.
+  Older saved folders are not modified. Point TXT headers also contain sequence,
+  repeat index/count/mode and the original MVI source filename.
+- Memory retains the planned coordinates and the most recent six raw spectra,
+  not all measured spectra or all measurement-history entries. Every measurement
+  appends one metadata record to `measurements.jsonl` and flushes/fsyncs it before
+  continuing. `progress.json` is atomically updated after each saved measurement.
+  Raw TXT spectra remain independent files, including partial-data recovery.
+  Jobs of up to 256 spectra keep updating the full `plan.json` every time. Larger
+  jobs checkpoint it at intervals starting at 256 records and growing with the
+  history length. On completion, Stop or error, the full schema-3 `measurements`
+  array is assembled by streaming journal lines, not by loading all history.
+  Final assembly keeps acquisition controls locked until it finishes.
+  Readers viewing an active large job should use `progress.json` and the complete
+  newline-terminated records in `measurements.jsonl`; do not assume a checkpoint
+  `plan.json` contains the latest measurements. After a process crash the journal
+  and TXT files remain recoverable; ignore an incomplete trailing journal line.
+- Before starting, total spectra = positions x repeat count. Time is a sweep-only
+  estimate from A/B, velocity and acceleration; the UI explicitly adds `+ overhead`.
+  After each completed spectrum, remaining time uses mean observed cycle duration
+  (including XY checks/moves and acquisition/save work). It is approximate, not a
+  deadline. Progress percent counts successfully saved complete spectra; normal
+  sampling shortfalls count as saved with warnings, interruptions do not.
+  Stopped/error runs show no completion ETA. Existing status polling is reused;
+  no new hardware polling, extra dwell, averaging or speed change is introduced.
 
 ## Safety Guards
 
@@ -225,6 +296,30 @@ movement/settling checks, safety guards and spectrum/JSON storage are unchanged.
 Mock browser tests check that ten repeated status updates and a text-only update
 cause zero overlay redraws, while a position change causes one.
 
+## Browser Reconnection (2026-12-11)
+
+- Browser close/reload is not a Stop instruction. The server owns acquisition;
+  opening a new page attaches through GET `/spectrum/status?plan_after=0`.
+- `/spectrum/recovery?id=<server-job-id>` returns the latest job's frozen view
+  context without serial/SDK calls or the exclusive command lock. Plan metadata,
+  repeat configuration, progress and the latest six result sets are restored.
+  A single-spectrum job retains its final result (including partial/error status).
+- One selected image channel is snapshotted before Plan movement. The restoration
+  displays this raster plus the original geometry/shapes, not a newer MVI image.
+  An unavailable raster shows geometry-only with an explicit message. No additional
+  image/SDK polling is introduced; image context is fetched once per recovered job.
+- An interrupted response triggers read-only status reconciliation, not automatic
+  Stop, reconnect, retry Acquire or hardware movement. Explicit Stop remains usable.
+  Status loss locks editing/new execution and keeps retrying. Completion requires
+  readiness recheck before another run. Existing safety guards remain authoritative.
+- Context is in memory for the latest job in the same API process. Server restart
+  loses it and never resumes a measurement. Disk TXT/journal/manifest are unchanged.
+  Older servers can supply active progress/Stop but need an idle API restart for
+  full context and single-result recovery. Idle pages do not continuously poll the
+  add-on; startup/readiness/focus checks discover server-owned work.
+- New code was tested with mocked instruments only. Restart the API and refresh
+  the UI only after real measurement, scanning and movement have ended.
+
 ## Test Commands
 
 From `delaystage/webui`:
@@ -233,6 +328,7 @@ From `delaystage/webui`:
 node --test tests/plan_geometry.test.cjs
 node tests/spatial_plan.browser.cjs
 node tests/spectrum_workspace.browser.cjs
+node tests/reconnect.browser.cjs
 ```
 
 The browser test requires Playwright and installed Microsoft Edge. It intercepts

@@ -9,9 +9,19 @@ from unittest.mock import Mock, patch
 import test_xy_motion as xy_fixtures
 from test_measurement_safety import FakeController
 from measurement_safety import SafetyError, validate_plan
+from plan_acquisition import repeat_options, PlanRecord
 
 
 class PlanTests(unittest.TestCase):
+    def test_repeat_validation_rejects_invalid_or_excessive_counts(self):
+        for repeat in (None, {}, {'mode':'wrong','count':1}, {'mode':'point','count':True},
+                       {'mode':'point','count':0}, {'mode':'plan','count':101}, {'mode':'point','count':1.5}):
+            with self.subTest(repeat=repeat), self.assertRaises(SafetyError):
+                repeat_options({'repeat':repeat},3)
+        with self.assertRaises(SafetyError): repeat_options({'repeat':{'mode':'plan','count':1}},65537)
+        self.assertEqual(repeat_options({'repeat':{'mode':'plan','count':100}},65536)['count'],100)
+        self.assertEqual(repeat_options({},3),{'mode':'point','count':1})
+
     def fixture(self):
         o, scan, _, vs = xy_fixtures.XYTests().fixture()
         tmp = tempfile.TemporaryDirectory()
@@ -60,6 +70,143 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(record['status']['running'])
         self.assertEqual([r['index'] for r in o.plan.snapshot(after=1)['results']],[2,3])
         self.assertEqual(result['request_id'],'request-1')
+
+    def test_both_repeat_orders_save_every_raw_spectrum_and_mapping(self):
+        for mode, order, moves in (
+                ('point',[(1,1),(1,2),(2,1),(2,2),(3,1),(3,2)],3),
+                ('plan',[(1,1),(2,1),(3,1),(1,2),(2,2),(3,2)],6)):
+            with self.subTest(mode=mode):
+                o,s,v,a,p,calls=self.fixture()
+                p['repeat']={'mode':mode,'count':2}
+                original=o.acquire_spectrum.side_effect
+                def save_raw(*args,**kw):
+                    result=original(*args,**kw)
+                    result['rows']=[{'delay_ps':0,'position_um':1000,'values':{'R':len(calls)},'valid':{'R':True}}]
+                    result['saved']=o.save_spectrum(result,save_context=kw['fixed_save_context'])
+                    result.update(actual_points=1,requested_points=3,sampling_shortfall=True)
+                    return result
+                o.acquire_spectrum.side_effect=save_raw
+                result=o.plan.run(a,p)
+                self.assertEqual(result['phase'],'done',result)
+                self.assertEqual(result['completed'],6)
+                self.assertEqual(result['total'],6)
+                self.assertEqual(result['progress_percent'],100)
+                self.assertEqual(result['remaining_s'],0)
+                self.assertGreater(result['elapsed_s'],0)
+                self.assertEqual(v.SetScannerPosition.call_count,moves)
+                record=json.loads(Path(result['manifest_path']).read_text())
+                self.assertEqual(record['schema_version'],3)
+                self.assertEqual(record['repeat'],p['repeat'])
+                definition=json.loads((Path(result['output_dir'])/'plan-definition.json').read_text())
+                self.assertEqual(definition['format'],'delaylim-plan')
+                self.assertEqual(definition['repeat'],p['repeat'])
+                self.assertEqual(definition['shapes'],p['shapes'])
+                self.assertEqual(definition['scan']['geometry'],s['geometry'])
+                entries=record['measurements']
+                self.assertEqual([(e['point_index'],e['repeat_index']) for e in entries],order)
+                self.assertEqual([e['index'] for e in entries],list(range(1,7)))
+                for sequence,(entry,(point,repeat)) in enumerate(zip(entries,order),1):
+                    self.assertEqual(entry['repeat_mode'],mode)
+                    self.assertTrue(entry['started_at']); self.assertTrue(entry['finished_at'])
+                    path=Path(result['output_dir'])/entry['spectrum_file']
+                    self.assertEqual(path.name,f'point{point:03d}_repeat{repeat:03d}.txt')
+                    text=path.read_text()
+                    self.assertIn(f';Plan point : {point}',text)
+                    self.assertIn(f';Plan repeat : {repeat}',text)
+                    self.assertIn(f';Plan sequence : {sequence}',text)
+                    self.assertEqual(entry['actual_points'],1)
+                self.assertEqual(len(list(Path(result['output_dir']).glob('*.txt'))),6)
+
+    def test_repeat_faults_stop_before_another_acquisition(self):
+        for fault in ('stop','scan','drift','partial','save'):
+            with self.subTest(fault=fault):
+                o,s,v,a,p,calls=self.fixture()
+                p['repeat']={'mode':'point','count':3}
+                original=o.acquire_spectrum.side_effect
+                def fail(*args,**kw):
+                    result=original(*args,**kw)
+                    if fault=='stop': o.request_stop()
+                    if fault=='scan': v.IsScannerScanning.return_value=True
+                    if fault=='drift': v.GetScannerPosition.return_value={'x':0.,'y':0.}
+                    if fault=='partial': result['incomplete']=True
+                    if fault=='save': result['saved']=None
+                    return result
+                o.acquire_spectrum.side_effect=fail
+                result=o.plan.run(a,p)
+                self.assertNotEqual(result['phase'],'done')
+                self.assertIsNone(result['remaining_s'])
+                self.assertEqual(len(calls),1)
+                self.assertEqual(v.SetScannerPosition.call_count,1)
+                record=json.loads(Path(result['manifest_path']).read_text())
+                self.assertEqual(len(record['measurements']),1)
+
+    def test_plan_spectrum_name_does_not_allow_overwrite_or_paths(self):
+        o,s,v,a,p,calls=self.fixture()
+        context={**o._get_save_context_unlocked(), 'plan_filename':'point001_repeat001.txt'}
+        data={'channels':['R'],'settings':{},'rows':[{'delay_ps':0,'values':{'R':1}}]}
+        first=o.save_spectrum(data,save_context=context)
+        original=Path(first['path']).read_bytes()
+        with self.assertRaises(FileExistsError): o.save_spectrum(data,save_context=context)
+        self.assertEqual(Path(first['path']).read_bytes(),original)
+        for name in ('../point001_repeat001.txt','other.txt'):
+            with self.assertRaises(ValueError): o.save_spectrum(data,save_context={**context,'plan_filename':name})
+
+    def test_invalid_repeat_blocks_before_movement_or_files(self):
+        o,s,v,a,p,calls=self.fixture()
+        p['repeat']={'mode':'point','count':0}
+        result=o.plan.run(a,p)
+        self.assertEqual(result['phase'],'error')
+        self.assertEqual(list(Path(o._get_save_context_unlocked()['save_dir']).iterdir()),[])
+        v.SetScannerPosition.assert_not_called()
+        o.acquire_spectrum.assert_not_called()
+
+    def test_single_point_plan_repeat_does_not_issue_redundant_moves(self):
+        o,s,v,a,p,calls=self.fixture()
+        p['shapes']=[{'type':'point','a':{'u':.5,'v':.5}}]
+        p['repeat']={'mode':'plan','count':3}
+        result=o.plan.run(a,p)
+        self.assertEqual(result['phase'],'done')
+        self.assertEqual(result['completed'],3)
+        v.SetScannerPosition.assert_called_once()
+        self.assertEqual(len(calls),3)
+
+    def test_full_grid_can_start_and_stop_without_losing_positions_or_unlocking_early(self):
+        o,s,v,a,p,calls=self.fixture()
+        p['shapes']=[{'type':'grid','a':{'u':0.,'v':0.},'b':{'u':1.,'v':1.},'nx':256,'ny':256}]
+        original_acquire=o.acquire_spectrum.side_effect
+        def stop_after_first(*args,**kw):
+            result=original_acquire(*args,**kw); o.request_stop(); return result
+        o.acquire_spectrum.side_effect=stop_after_first
+        original_persist=PlanRecord.persist
+        def checked_persist(record,status,final=False):
+            if final:
+                self.assertTrue(o.plan.running)
+                self.assertFalse(status['running'])
+            return original_persist(record,status,final=final)
+        with patch.object(PlanRecord,'persist',new=checked_persist):
+            result=o.plan.run(a,p)
+        self.assertEqual(result['total'],65536)
+        self.assertEqual(result['completed'],1)
+        self.assertEqual(result['phase'],'stopped',result)
+        self.assertEqual(v.SetScannerPosition.call_count,1)
+        record=json.loads(Path(result['manifest_path']).read_text())
+        self.assertEqual(len(record['positions']),65536)
+        self.assertEqual(len(record['measurements']),1)
+        self.assertEqual(record['measurements'][0]['point_index'],1)
+        self.assertFalse(o.plan.running)
+
+    def test_progress_snapshot_uses_clock_without_hardware_queries(self):
+        o,s,v,a,p,calls=self.fixture()
+        plan=o.plan
+        plan.started=100.; plan.cycle_started=110.; plan.cycle_estimate=10.; plan.running=True
+        plan.status.update(total=6,completed=1,phase='acquiring')
+        with patch('plan_acquisition.time.monotonic',return_value=113.):
+            progress=plan.snapshot()
+        self.assertEqual(progress['elapsed_s'],13.)
+        self.assertEqual(progress['remaining_s'],47.)
+        self.assertAlmostEqual(progress['progress_percent'],100/6)
+        self.assertEqual(progress['estimate_basis'],'observed')
+        v.GetScannerPosition.assert_not_called()
 
     def test_repeated_runs_get_separate_folders_and_keep_existing_files(self):
         o,s,v,a,p,calls=self.fixture()
